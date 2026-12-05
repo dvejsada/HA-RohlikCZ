@@ -25,15 +25,30 @@ actions:
           quantity: 1
           config_entry_id: XXXXXXXXXXXXXXXX # Replace with your Rohlik.cz config entry ID
         response_variable: cart_response
-      - action: tts.speak # Announces successful addition to cart (optional, you may remove this if not needed)
-        metadata: {}
-        data:
-          cache: true
-          media_player_entity_id: media_player.xxxxxxxxxxxx # Replace with your media player entity ID
-          message: Přidala jsem do košíku položku {{name_lookup['stdout'] }}.
-          language: cs
-        target:
-          entity_id: tts.elevenlabs
+        continue_on_error: true # The action fails when Rohlik doesn't confirm the add; announce that below
+      - if:
+          - condition: template
+            value_template: "{{ cart_response is defined and cart_response.added_products | default([]) | length > 0 }}"
+        then:
+          - action: tts.speak # Announces successful addition to cart (optional, you may remove this if not needed)
+            metadata: {}
+            data:
+              cache: true
+              media_player_entity_id: media_player.xxxxxxxxxxxx # Replace with your media player entity ID
+              message: Přidala jsem do košíku položku {{name_lookup['stdout'] }}.
+              language: cs
+            target:
+              entity_id: tts.elevenlabs
+        else:
+          - action: tts.speak # Announces that adding failed (optional, you may remove this if not needed)
+            metadata: {}
+            data:
+              cache: true
+              media_player_entity_id: media_player.xxxxxxxxxxxx # Replace with your media player entity ID
+              message: Položku {{name_lookup['stdout'] }} se nepodařilo přidat do košíku.
+              language: cs
+            target:
+              entity_id: tts.elevenlabs
     else:
       - action: tts.speak # Announces failure to find product (optional, you may remove this if not needed)
         metadata: {}

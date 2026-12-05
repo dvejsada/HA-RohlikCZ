@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.event import async_call_later, async_track_point_in_time
@@ -36,6 +36,9 @@ from .eta import MAX_OVERDUE, DeliveryEtaTracker, eta_storage_key, soonest_upcom
 
 #: How often the integration refreshes data from the Rohlik API.
 UPDATE_INTERVAL = timedelta(seconds=600)
+
+#: Longest a cart action waits for the cart re-read after its change is done.
+CART_REFRESH_TIMEOUT = 10
 
 #: Automatic ETA refresh runs from this long before the ETA ...
 ETA_POLL_BEFORE = timedelta(minutes=30)
@@ -531,6 +534,16 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         # be held across network I/O without blocking the refresh.
         self._store_lock = asyncio.Lock()
         self._enrich_lock = asyncio.Lock()
+        # Cart-only refreshes after cart actions (see async_refresh_cart).
+        # _cart_lock serialises the re-reads so a slower, older response can't
+        # overwrite a newer one. _cart_requested counts requests; _cart_covered
+        # is the request count the last finished re-read started after, so
+        # waiting requests it already covers skip their own. _cart_version
+        # changes on each write, so a full refresh in flight keeps the newer cart.
+        self._cart_lock = asyncio.Lock()
+        self._cart_requested = 0
+        self._cart_covered = 0
+        self._cart_version = 0
         self._analytics: list[str] = analytics or []
         self._top_n: int = top_n
         self._hide_discontinued: bool = hide_discontinued
@@ -939,6 +952,7 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
 
     async def _async_update_data(self) -> dict:
         """Fetch data from the Rohlik API (called by the coordinator)."""
+        cart_version = self._cart_version
         try:
             data = await self._client.get_data()
         except InvalidCredentialsError as err:
@@ -974,10 +988,16 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
                     self.hass, self._auto_enrich_new_orders(new), "rohlik_auto_enrich"
                 )
 
+        if self._cart_version != cart_version and self.data:
+            # A cart action re-read the cart while this cycle ran, possibly
+            # after get_data fetched it: keep that newer cart. No await follows,
+            # so the coordinator stores this before anything else can run.
+            data["cart"] = self.data["cart"]
+
         return data
 
     async def async_update(self) -> None:
-        """Force an immediate data refresh (used by services and after cart changes)."""
+        """Force an immediate full data refresh (the update_data action)."""
         await self.async_refresh()
 
     async def _auto_enrich_new_orders(self, new_count: int) -> None:
@@ -1274,13 +1294,79 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         # Assistant aiohttp session" warning.
         await self._client.close()
 
-    # New service methods
+    # ------------------------------------------------------------------ cart
+
+    def _raise_if_closed(self) -> None:
+        if self._closed:
+            raise HomeAssistantError("The Rohlik account is unloaded")
+
+    def _start_reauth(self) -> None:
+        """Ask for new credentials (Home Assistant ignores a duplicate request)."""
+        if self.config_entry is not None and not self._closed:
+            self.config_entry.async_start_reauth(self.hass)
+
+    def _cart_error(self, action: str, err: RohlikAPIError) -> HomeAssistantError:
+        if isinstance(err, InvalidCredentialsError):
+            self._start_reauth()
+        return HomeAssistantError(f"{action}: {err}")
+
+    async def async_refresh_cart(self) -> None:
+        """Re-read only the cart (one request) and notify entities.
+
+        Used after cart changes instead of a full refresh. Never raises: on a
+        failure the current data and the entities' availability stay as they
+        are and the next regular refresh catches up.
+        """
+        if self._closed or not self.data:
+            return
+        self._cart_requested += 1
+        requested = self._cart_requested
+        async with self._cart_lock:
+            if self._cart_covered >= requested or self._closed:
+                # A re-read that started after this request already ran.
+                return
+            # Everything requested so far was changed before this request
+            # starts, so its result covers all of them, even if it fails.
+            self._cart_covered = self._cart_requested
+            try:
+                async with asyncio.timeout(CART_REFRESH_TIMEOUT):
+                    cart = await self._client.cart.get_content()
+            except InvalidCredentialsError as err:
+                _LOGGER.warning("Cart refresh failed: %s", err)
+                self._start_reauth()
+                return
+            except Exception as err:  # noqa: BLE001 - the cart change itself succeeded
+                _LOGGER.warning("Cart refresh failed: %s", err)
+                return
+            if self._closed or not self.data:
+                return
+            self.data["cart"] = cart
+            self._cart_version += 1
+            # Only the cart changed: notify the entities without the ETA
+            # bookkeeping of our override, which would re-arm the ETA poll.
+            super().async_update_listeners()
+
     async def add_to_cart(self, product_id: int, quantity: int) -> dict:
-        """Add a product to the shopping cart."""
-        added = await self._client.cart.add_items(
-            [{"product_id": product_id, "quantity": quantity}]
-        )
-        await self.async_update()
+        """Add a product to the shopping cart, then re-read the cart.
+
+        Raises HomeAssistantError when the shop does not confirm the add.
+        """
+        self._raise_if_closed()
+        product_id = int(product_id)
+        try:
+            added = await self._client.cart.add_items(
+                [{"product_id": product_id, "quantity": quantity}]
+            )
+        except RohlikAPIError as err:
+            raise self._cart_error("Failed to add product to cart", err) from err
+        # add_items logs request errors, timeouts included, and leaves the
+        # product out of its result instead of raising. A timed-out request may
+        # still have been applied, so re-read the cart either way.
+        await self.async_refresh_cart()
+        if not added:
+            raise HomeAssistantError(
+                f"Could not confirm that product {product_id} was added to the cart"
+            )
         return {"added_products": added}
 
     async def search_product(self, product_name: str, limit: int = 10, favourite: bool = False):
@@ -1296,11 +1382,18 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         return await self._client.cart.get_content()
 
     async def search_and_add(self, product_name: str, quantity: int, favourite: bool = False) -> dict | None:
-        """Search for a product by name and add the top match to the cart."""
+        """Search for a product by name and add the top match to the cart.
+
+        Returns success False when nothing matched; raises HomeAssistantError
+        when a product matched but could not be added.
+        """
         results = await self.search_product(product_name, limit=5, favourite=favourite)
 
-        if results and results.results:
-            first = results.results[0]
+        first = next(
+            (item for item in (results.results if results else []) if item.id is not None),
+            None,
+        )
+        if first is not None:
             await self.add_to_cart(first.id, quantity)
             return {"success": True, "message": "", "added_to_cart": [asdict(first)]}
 
@@ -1312,6 +1405,31 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         }
 
     async def delete_from_cart(self, order_field_id: str) -> None:
-        """Delete a product from the shopping cart using orderFieldId."""
-        await self._client.cart.delete_item(order_field_id)
-        await self.async_update()  # Refresh data after deletion
+        """Delete a product from the shopping cart using its orderFieldId."""
+        await self.delete_many_from_cart([order_field_id])
+
+    async def delete_many_from_cart(self, order_field_ids: list[str]) -> None:
+        """Delete cart items by orderFieldId, then re-read the cart once.
+
+        Every item is tried; raises HomeAssistantError naming the ones that
+        could not be deleted.
+        """
+        self._raise_if_closed()
+        failed: list[str] = []
+        try:
+            for order_field_id in order_field_ids:
+                try:
+                    await self._client.cart.delete_item(order_field_id)
+                except InvalidCredentialsError as err:
+                    # The rest would fail the same way.
+                    raise self._cart_error("Failed to delete from cart", err) from err
+                except RohlikAPIError as err:
+                    _LOGGER.error("Error deleting cart item %s: %s", order_field_id, err)
+                    failed.append(order_field_id)
+        finally:
+            await self.async_refresh_cart()
+        if failed:
+            raise HomeAssistantError(
+                f"Could not delete {len(failed)} of {len(order_field_ids)} cart items: "
+                + ", ".join(failed)
+            )
