@@ -190,6 +190,57 @@ async def test_full_refresh_in_flight_keeps_newer_cart(
     assert account.data["cart"].total_price == 42.0
 
 
+async def test_full_refresh_in_flight_rereads_cart_once_more(
+    hass: HomeAssistant, account, get_data, cart_api
+) -> None:
+    """A change made elsewhere after the add's re-read is not lost to the poll."""
+    _, get_content, _ = cart_api
+    get_content.side_effect = [_cart(42.0, "1"), _cart(50.0, "1", "X")]
+    release = asyncio.Event()
+    fetched = asyncio.Event()
+
+    async def slow_get_data():
+        data = sample_api_data()
+        fetched.set()
+        await release.wait()
+        return data
+
+    get_data.side_effect = slow_get_data
+    refresh = hass.async_create_task(account.async_refresh())
+    await fetched.wait()
+    await account.add_to_cart(123, 1)  # re-read: 42
+    release.set()
+    await refresh
+
+    assert get_content.await_count == 2
+    assert account.data["cart"].total_price == 50.0
+
+
+async def test_full_refresh_cart_reread_failure_keeps_add(
+    hass: HomeAssistant, account, get_data, cart_api
+) -> None:
+    _, get_content, _ = cart_api
+    get_content.side_effect = [_cart(42.0, "1"), APIRequestFailedError("down")]
+    release = asyncio.Event()
+    fetched = asyncio.Event()
+
+    async def slow_get_data():
+        data = sample_api_data()
+        fetched.set()
+        await release.wait()
+        return data
+
+    get_data.side_effect = slow_get_data
+    refresh = hass.async_create_task(account.async_refresh())
+    await fetched.wait()
+    await account.add_to_cart(123, 1)
+    release.set()
+    await refresh
+
+    assert account.data["cart"].total_price == 42.0
+    assert account.last_update_success is True
+
+
 async def test_concurrent_rereads_newest_wins_and_coalesce(account, cart_api) -> None:
     """Parallel adds: the last stored cart is the newest, and waiting re-reads coalesce."""
     _, get_content, _ = cart_api
@@ -264,6 +315,33 @@ async def test_delete_all_fail(account, cart_api) -> None:
     with pytest.raises(HomeAssistantError, match="Could not delete 2 of 2"):
         await account.delete_many_from_cart(["a", "b"])
 
+    get_content.assert_awaited_once()
+
+
+async def test_delete_auth_failure_skips_reread(account, cart_api) -> None:
+    """After an auth failure, no re-read logs in again with the bad credentials."""
+    _, get_content, delete_item = cart_api
+    delete_item.side_effect = InvalidCredentialsError("bad password")
+
+    with (
+        patch.object(account.config_entry, "async_start_reauth") as reauth,
+        pytest.raises(HomeAssistantError),
+    ):
+        await account.delete_many_from_cart(["a", "b"])
+
+    assert delete_item.await_count == 1
+    get_content.assert_not_awaited()
+    reauth.assert_called_once()
+
+
+async def test_delete_unexpected_error_continues(account, cart_api) -> None:
+    _, get_content, delete_item = cart_api
+    delete_item.side_effect = [None, TypeError("odd"), None]
+
+    with pytest.raises(HomeAssistantError, match="Could not delete 1 of 3 cart items: b"):
+        await account.delete_many_from_cart(["a", "b", "c"])
+
+    assert delete_item.await_count == 3
     get_content.assert_awaited_once()
 
 

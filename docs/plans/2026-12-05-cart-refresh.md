@@ -182,3 +182,20 @@ merge into existing lines, so presence says little); `refresh_slots` also
 re-arms the ETA poll on each call (pre-existing, separate fix).
 
 Tests: `tests/test_cart.py`.
+
+## Rev. 3 — after code review
+
+- The in-flight-poll guard (rev. 2, item 1) kept the re-read cart even when
+  `get_data()` fetched a newer one (a change made in the app meanwhile). Now,
+  when a cart re-read landed during the refresh, the refresh reads the cart
+  once more under `_cart_lock` (falling back to the re-read cart on error).
+- `delete_many_from_cart` skips the re-read after `InvalidCredentialsError`
+  (it would only log in again with the bad credentials) and catches any
+  per-item exception, so one odd failure doesn't abort the batch.
+- Removed the now-unused `delete_from_cart`.
+- ETA poll starvation (pre-existing): `_schedule_eta_poll` restarted the
+  interval timer on every entity notify, so `refresh_slots` polled every 15 s
+  postponed the ETA poll forever. It now keeps an armed interval poll that is
+  due no later than the newly computed one; fixed points in time (window
+  start, end of a delivered hold) are still re-armed. `refresh_slots` gained
+  the `_closed` guard.
