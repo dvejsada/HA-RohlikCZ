@@ -199,3 +199,17 @@ Tests: `tests/test_cart.py`.
   due no later than the newly computed one; fixed points in time (window
   start, end of a delivered hold) are still re-armed. `refresh_slots` gained
   the `_closed` guard.
+
+## Rev. 4 — second code review
+
+- A failed cart re-read no longer counts as covering the requests waiting
+  behind it: the next one retries. A second failure in a row does cover them,
+  so an outage costs two timeouts, not one per queued action.
+- The extra cart read in a full refresh logs failures at warning level and
+  starts reauth on invalid credentials.
+- `delete_many_from_cart` has no `finally` any more: the cart is re-read only
+  after every item was tried, not on cancellation. An auth failure partway
+  through says how many items were deleted and which failed before it.
+- `search_and_add` raises when the search request itself fails (the library
+  returns None) instead of reporting "no match", and starts reauth on invalid
+  credentials during the search.

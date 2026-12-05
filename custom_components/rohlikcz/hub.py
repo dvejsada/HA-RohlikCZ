@@ -540,11 +540,15 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         # _cart_lock serialises the re-reads so a slower, older response can't
         # overwrite a newer one. _cart_requested counts requests; _cart_covered
         # is the request count the last finished re-read started after, so
-        # waiting requests it already covers skip their own. _cart_version
-        # changes on each write, so a full refresh in flight keeps the newer cart.
+        # waiting requests it already covers skip their own. A failed re-read
+        # covers nothing the first time (a waiting request retries) but does
+        # after a second failure in a row (_cart_failed), so an outage costs
+        # two timeouts, not one per request. _cart_version changes on each
+        # write, so a full refresh in flight keeps the newer cart.
         self._cart_lock = asyncio.Lock()
         self._cart_requested = 0
         self._cart_covered = 0
+        self._cart_failed = False
         self._cart_version = 0
         self._analytics: list[str] = analytics or []
         self._top_n: int = top_n
@@ -1021,7 +1025,9 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
                     async with asyncio.timeout(CART_REFRESH_TIMEOUT):
                         data["cart"] = await self._client.cart.get_content()
                 except Exception as err:  # noqa: BLE001 - keep the re-read cart
-                    _LOGGER.debug("Cart re-read after refresh failed: %s", err)
+                    _LOGGER.warning("Cart re-read after refresh failed: %s", err)
+                    if isinstance(err, InvalidCredentialsError):
+                        self._start_reauth()
                     data["cart"] = self.data["cart"]
 
         return data
@@ -1356,19 +1362,26 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
             if self._cart_covered >= requested or self._closed:
                 # A re-read that started after this request already ran.
                 return
-            # Everything requested so far was changed before this request
-            # starts, so its result covers all of them, even if it fails.
-            self._cart_covered = self._cart_requested
+            # Everything requested so far was changed before this re-read
+            # starts, so a successful result covers all of them.
+            covers = self._cart_requested
             try:
                 async with asyncio.timeout(CART_REFRESH_TIMEOUT):
                     cart = await self._client.cart.get_content()
             except InvalidCredentialsError as err:
+                # Retrying would only fail the same way.
                 _LOGGER.warning("Cart refresh failed: %s", err)
+                self._cart_covered = covers
                 self._start_reauth()
                 return
             except Exception as err:  # noqa: BLE001 - the cart change itself succeeded
                 _LOGGER.warning("Cart refresh failed: %s", err)
+                if self._cart_failed:
+                    self._cart_covered = covers
+                self._cart_failed = not self._cart_failed
                 return
+            self._cart_covered = covers
+            self._cart_failed = False
             if self._closed or not self.data:
                 return
             self.data["cart"] = cart
@@ -1416,12 +1429,18 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         """Search for a product by name and add the top match to the cart.
 
         Returns success False when nothing matched; raises HomeAssistantError
-        when a product matched but could not be added.
+        when the search request failed or the match could not be added.
         """
-        results = await self.search_product(product_name, limit=5, favourite=favourite)
+        try:
+            results = await self.search_product(product_name, limit=5, favourite=favourite)
+        except RohlikAPIError as err:
+            raise self._cart_error("Product search failed", err) from err
+        if results is None:
+            # The library returns None when the search request itself failed.
+            raise HomeAssistantError(f'Searching for "{product_name}" failed')
 
         first = next(
-            (item for item in (results.results if results else []) if item.id is not None),
+            (item for item in results.results if item.id is not None),
             None,
         )
         if first is not None:
@@ -1443,23 +1462,24 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         """
         self._raise_if_closed()
         failed: list[str] = []
-        auth_failed = False
-        try:
-            for order_field_id in order_field_ids:
-                try:
-                    await self._client.cart.delete_item(order_field_id)
-                except InvalidCredentialsError as err:
-                    # The rest would fail the same way.
-                    auth_failed = True
-                    raise self._cart_error("Failed to delete from cart", err) from err
-                except Exception as err:  # noqa: BLE001 - try the other items
-                    _LOGGER.error("Error deleting cart item %s: %s", order_field_id, err)
-                    failed.append(order_field_id)
-        finally:
-            # Not after an auth failure: the re-read would only log in again
-            # with the credentials that just failed.
-            if not auth_failed:
-                await self.async_refresh_cart()
+        for done, order_field_id in enumerate(order_field_ids):
+            try:
+                await self._client.cart.delete_item(order_field_id)
+            except InvalidCredentialsError as err:
+                # The rest would fail the same way. No cart re-read either: it
+                # would only log in again with the credentials that just failed.
+                deleted = done - len(failed)
+                detail = f"deleted {deleted} of {len(order_field_ids)} items"
+                if failed:
+                    detail += f", could not delete {', '.join(failed)}"
+                raise self._cart_error(
+                    f"Failed to delete from cart ({detail})", err
+                ) from err
+            except Exception as err:  # noqa: BLE001 - try the other items
+                _LOGGER.error("Error deleting cart item %s: %s", order_field_id, err)
+                failed.append(order_field_id)
+        # Every item was tried (an auth failure or cancellation leaves above).
+        await self.async_refresh_cart()
         if failed:
             raise HomeAssistantError(
                 f"Could not delete {len(failed)} of {len(order_field_ids)} cart items: "

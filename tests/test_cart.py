@@ -392,3 +392,141 @@ async def test_todo_create_failed_add_is_not_product_not_found(
         )
     assert "Product not found" not in str(exc.value)
     assert "Could not confirm" in str(exc.value)
+
+
+async def _queued_rereads(account, get_content, outcomes, waiters=2):
+    """Run one re-read that blocks, queue `waiters` more behind it, then release."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    results = iter(outcomes)
+
+    async def impl():
+        if not started.is_set():
+            started.set()
+            await release.wait()
+        result = next(results)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    get_content.side_effect = impl
+    first = asyncio.create_task(account.async_refresh_cart())
+    await started.wait()
+    others = [asyncio.create_task(account.async_refresh_cart()) for _ in range(waiters)]
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(first, *others)
+
+
+async def test_failed_reread_is_retried_by_a_waiting_request(account, cart_api) -> None:
+    """A waiting cart action doesn't skip its re-read because the one covering it failed.
+
+    Two actions queue behind an in-flight re-read; the next re-read covers both
+    and fails, so the second one must retry.
+    """
+    _, get_content, _ = cart_api
+    await _queued_rereads(
+        account, get_content, [_cart(1.0, "1"), APIRequestFailedError("down"), _cart(7.0, "1")]
+    )
+
+    assert get_content.await_count == 3
+    assert account.data["cart"].total_price == 7.0
+
+
+async def test_outage_costs_two_rereads_not_one_per_request(account, cart_api) -> None:
+    """In an outage the queued actions give up after a retry, not one timeout each."""
+    _, get_content, _ = cart_api
+    await _queued_rereads(
+        account,
+        get_content,
+        [_cart(1.0, "1"), APIRequestFailedError("down"), APIRequestFailedError("down")],
+        waiters=5,
+    )
+
+    assert get_content.await_count == 3
+    assert account.data["cart"].total_price == 1.0
+
+
+async def test_delete_auth_failure_reports_progress(account, cart_api) -> None:
+    _, get_content, delete_item = cart_api
+    delete_item.side_effect = [None, APIRequestFailedError("500"), InvalidCredentialsError("401")]
+
+    with (
+        patch.object(account.config_entry, "async_start_reauth"),
+        pytest.raises(HomeAssistantError) as exc,
+    ):
+        await account.delete_many_from_cart(["a", "b", "c", "d"])
+
+    assert "deleted 1 of 4 items, could not delete b" in str(exc.value)
+    assert delete_item.await_count == 3
+    get_content.assert_not_awaited()
+
+
+async def test_cancelled_delete_does_not_reread(account, cart_api) -> None:
+    _, get_content, delete_item = cart_api
+    delete_item.side_effect = asyncio.CancelledError()
+
+    with pytest.raises(asyncio.CancelledError):
+        await account.delete_many_from_cart(["a"])
+
+    get_content.assert_not_awaited()
+
+
+async def test_search_request_failure_is_not_no_match(hass: HomeAssistant, account, cart_api) -> None:
+    """A failed search request raises instead of reporting that nothing matched."""
+    add_items, _, _ = cart_api
+    entity_id = _entity_id(hass, "todo", "123456-cart")
+
+    with (
+        patch(
+            "rohlik_api.services.products.ProductService.search",
+            new=AsyncMock(return_value=None),
+        ),
+        pytest.raises(HomeAssistantError) as exc,
+    ):
+        await hass.services.async_call(
+            "todo", "add_item", {"entity_id": entity_id, "item": "milk"}, blocking=True
+        )
+
+    assert str(exc.value) == 'Searching for "milk" failed'
+    add_items.assert_not_awaited()
+
+
+async def test_search_auth_failure_starts_reauth(account, cart_api) -> None:
+    with (
+        patch(
+            "rohlik_api.services.products.ProductService.search",
+            new=AsyncMock(side_effect=InvalidCredentialsError("401")),
+        ),
+        patch.object(account.config_entry, "async_start_reauth") as reauth,
+        pytest.raises(HomeAssistantError, match="Product search failed"),
+    ):
+        await account.search_and_add("milk", 1)
+
+    reauth.assert_called_once()
+
+
+async def test_full_refresh_cart_reread_auth_failure_starts_reauth(
+    hass: HomeAssistant, account, get_data, cart_api
+) -> None:
+    _, get_content, _ = cart_api
+    get_content.side_effect = [_cart(42.0, "1"), InvalidCredentialsError("401")]
+    release = asyncio.Event()
+    fetched = asyncio.Event()
+
+    async def slow_get_data():
+        data = sample_api_data()
+        fetched.set()
+        await release.wait()
+        return data
+
+    get_data.side_effect = slow_get_data
+    with patch.object(account.config_entry, "async_start_reauth") as reauth:
+        refresh = hass.async_create_task(account.async_refresh())
+        await fetched.wait()
+        await account.add_to_cart(123, 1)
+        release.set()
+        await refresh
+
+    reauth.assert_called_once()
+    assert account.data["cart"].total_price == 42.0
