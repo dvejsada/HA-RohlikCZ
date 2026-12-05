@@ -195,6 +195,9 @@ Each sensor's attributes contain the top N items (configurable, default 10) sort
 | **`rohlikcz.fetch_order_history`** | Download your complete order history and store it locally (backfill) |
 | **`rohlikcz.enrich_orders`** | Enrich stored orders with item details and product categories to populate the spending sensors |
 
+> [!NOTE]
+> `add_to_cart` and `search_and_add_to_cart` **fail with an error** when Rohlík does not confirm the add (earlier versions returned an empty `added_products` list or `"success": true` instead). `search_and_add_to_cart` also fails when the search request itself fails, and still returns `"success": false` when no product matches. To handle a failure in an automation, set `continue_on_error: true` on the action and check its response, as [`automations/add_to_cart.yaml`](automations/add_to_cart.yaml) does.
+
 > [!TIP]
 > Want a notification the moment express delivery opens up? See [`automations/refresh_slots.yaml`](automations/refresh_slots.yaml) for an example that polls `refresh_slots` every 15 seconds while armed and notifies you when the **Express Available** sensor turns on.
 
@@ -208,6 +211,8 @@ Each sensor's attributes contain the top N items (configurable, default 10) sort
 Data is refreshed from Rohlík.cz **every 10 minutes** automatically. The update covers account details, premium status, delivery slots, shopping cart, and order history.
 
 You can trigger an immediate refresh at any time using the **`rohlikcz.update_data`** action, refresh just the delivery slots more frequently with **`rohlikcz.refresh_slots`**, or refresh just the delivery tracking and announcement with **`rohlikcz.update_delivery_times`**.
+
+Changing the cart (the cart actions or the **Shopping Cart** to-do list) re-reads only the cart, so the cart entities are current when the action finishes; everything else updates at the next regular refresh.
 
 ---
 
