@@ -12,7 +12,7 @@ from homeassistant.components.todo import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -112,7 +112,12 @@ class RohlikCartTodo(CoordinatorEntity[RohlikAccount], TodoListEntity):
             product_name = product_name.split('(')[0].strip()
 
         # Search for product and add to cart
-        result = await self._rohlik_hub.search_and_add(product_name, quantity)
+        try:
+            result = await self._rohlik_hub.search_and_add(product_name, quantity)
+        except HomeAssistantError:
+            raise
+        except Exception as err:
+            raise HomeAssistantError(f"Failed to add {product_name} to cart: {err}") from err
 
         if not result or not result.get("success", False):
             _LOGGER.error("Failed to add product '%s' to cart", product_name)
@@ -120,11 +125,5 @@ class RohlikCartTodo(CoordinatorEntity[RohlikAccount], TodoListEntity):
 
 
     async def async_delete_todo_items(self, uids: list[str]) -> None:
-        """Delete items from the shopping cart using the dedicated delete endpoint."""
-        for uid in uids:
-            try:
-                # Call the new delete_from_cart method with the cart_item_id
-                await self._rohlik_hub.delete_from_cart(uid)
-                _LOGGER.debug("Deleted item: %s", uid)
-            except Exception as err:
-                _LOGGER.error("Error deleting item %s: %s", uid, err)
+        """Delete items from the shopping cart, re-reading the cart once."""
+        await self._rohlik_hub.delete_many_from_cart(uids)

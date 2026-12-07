@@ -382,6 +382,29 @@ async def test_auto_refresh_polls_only_near_delivery(
     assert poll.call_count == calls
 
 
+async def test_frequent_notifies_do_not_postpone_eta_poll(
+    hass: HomeAssistant, freezer
+) -> None:
+    """refresh_slots polled every 15 s must not keep pushing the ETA poll back."""
+    start = ETA - timedelta(minutes=10)
+    freezer.move_to(start)
+    data = _data()
+    entry = await _setup(
+        hass, data, {CONF_AUTO_REFRESH_ETA: True, CONF_ETA_REFRESH_INTERVAL: 60}
+    )
+    account = entry.runtime_data
+    poll = account._client.delivery.get_announcements = AsyncMock(
+        return_value=copy.deepcopy(data["delivery_announcements"])
+    )
+    account._client.delivery.get_next_slots = AsyncMock(return_value={"data": {}})
+
+    for step in range(1, 9):  # every 15 s for 2 minutes
+        await _move_to(hass, freezer, start + timedelta(seconds=15 * step))
+        await account.refresh_slots()
+
+    assert poll.call_count == 2
+
+
 async def test_auto_refresh_interval_option(hass: HomeAssistant, freezer) -> None:
     freezer.move_to(ETA - timedelta(minutes=10))
     data = _data()

@@ -40,11 +40,13 @@ def register_services(hass: HomeAssistant) -> None:
         account = _get_account(hass, config_entry_id)
         try:
             result = await account.add_to_cart(product_id, quantity)
-            _LOGGER.info(f"Product added to cart for {account.account_name}: {result}")
+            _LOGGER.info("Product added to cart for %s: %s", account.account_name, result)
             return result
+        except HomeAssistantError:
+            raise
         except Exception as err:
-            _LOGGER.error(f"Failed to add product to cart: {err}")
-            raise HomeAssistantError(f"Failed to add product to cart: {err}")
+            _LOGGER.error("Failed to add product to cart: %s", err)
+            raise HomeAssistantError(f"Failed to add product to cart: {err}") from err
 
     async def async_search_product_service(call: ServiceCall) -> dict[str, Any]:
         """Search for a product and return results."""
@@ -87,9 +89,11 @@ def register_services(hass: HomeAssistant) -> None:
             # Unpack kwargs in the function call
             result = await account.search_and_add(product_name, quantity, **kwargs)
             return result or {}
+        except HomeAssistantError:
+            raise
         except Exception as err:
-            _LOGGER.error(f"Failed to search for product: {err}")
-            raise HomeAssistantError(f"Failed to search for product: {err}")
+            _LOGGER.error("Failed to search for product: %s", err)
+            raise HomeAssistantError(f"Failed to search for product: {err}") from err
 
 
     async def async_get_shopping_list_service(call: ServiceCall) -> dict[str, Any]:
