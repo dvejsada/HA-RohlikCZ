@@ -60,9 +60,16 @@ def _slots_payload() -> dict:
     }
 
 
-async def _setup(hass: HomeAssistant, data: dict, favourites: AsyncMock) -> MockConfigEntry:
+async def _setup(
+    hass: HomeAssistant, data: dict, favourites: AsyncMock, enabled: bool = True
+) -> MockConfigEntry:
     entry = MockConfigEntry(domain=DOMAIN, unique_id="123456", data=ENTRY_DATA, options={})
     entry.add_to_hass(hass)
+    if enabled:
+        # As if the user had enabled the disabled-by-default favourites sensor.
+        er.async_get(hass).async_get_or_create(
+            "sensor", DOMAIN, "123456_favourites", config_entry=entry, disabled_by=None
+        )
     with (
         patch("custom_components.rohlikcz.hub.RohlikAPI.get_data",
               new=AsyncMock(return_value=data)),
@@ -136,9 +143,18 @@ async def test_delivery_slots_sensor_and_service(hass: HomeAssistant) -> None:
 
     state = _state(hass, "delivery_slots")
     assert state.state == "2"  # two windows with free capacity
-    slots = state.attributes["slots"]
+    assert "slots" not in state.attributes
+    assert [s["id"] for s in state.attributes["next_slots"]] == [1, 3]  # free ones only
+    assert state.attributes["revision"]
+
+    full = await hass.services.async_call(
+        DOMAIN, "get_delivery_slots", {"config_entry_id": entry.entry_id},
+        blocking=True, return_response=True,
+    )
+    slots = full["slots"]
     assert [s["id"] for s in slots] == [1, 2, 3]
     assert slots[0]["minutes"] == 60 and slots[0]["free"] == 40 and slots[0]["day"] == "Morgen"
+    assert slots[0]["since"].endswith("T10:00:00+01:00")
     assert slots[1]["minutes"] == 15 and slots[1]["premium"] is True and slots[1]["free"] == 0
 
     result = await hass.services.async_call(
@@ -152,5 +168,56 @@ async def test_delivery_slots_sensor_and_service(hass: HomeAssistant) -> None:
 async def test_big_attributes_not_recorded(hass: HomeAssistant) -> None:
     from custom_components.rohlikcz.sensor import DeliverySlotsSensor, FavouritesSensor
 
-    assert "slots" in DeliverySlotsSensor._unrecorded_attributes
+    assert "next_slots" in DeliverySlotsSensor._unrecorded_attributes
     assert "products" in FavouritesSensor._unrecorded_attributes
+
+
+async def test_favourites_disabled_by_default_and_not_fetched(hass: HomeAssistant) -> None:
+    favourites = AsyncMock(return_value=FAVOURITES)
+    entry = await _setup(hass, sample_api_data(), favourites, enabled=False)
+
+    registry = er.async_get(hass)
+    entity_id = registry.async_get_entity_id("sensor", DOMAIN, "123456_favourites")
+    assert registry.async_get(entity_id).disabled_by is er.RegistryEntryDisabler.INTEGRATION
+    favourites.assert_not_awaited()
+
+    # The action still fetches on demand.
+    with patch("rohlik_api.services.products.ProductService.get_favourites", new=favourites):
+        result = await hass.services.async_call(
+            DOMAIN, "get_favourites", {"config_entry_id": entry.entry_id},
+            blocking=True, return_response=True,
+        )
+    assert len(result["products"]) == 2
+
+
+async def test_slot_list_is_built_once_per_payload(hass: HomeAssistant) -> None:
+    data = sample_api_data()
+    data["next_delivery_slot"] = _slots_payload()
+    entry = await _setup(hass, data, AsyncMock(return_value=[]))
+    account = entry.runtime_data
+    first, revision = account.delivery_slots, account.delivery_slots_revision
+    assert account.delivery_slots is first
+
+    changed = _slots_payload()
+    changed["data"]["availabilityDays"][0]["slots"]["10"][0]["price"] = 3
+    account.data = {**account.data, "next_delivery_slot": changed}
+    assert account.delivery_slots is not first
+    assert account.delivery_slots_revision != revision
+
+
+async def test_no_optional_fetches_while_closing(hass: HomeAssistant) -> None:
+    favourites = AsyncMock(return_value=FAVOURITES)
+    entry = await _setup(hass, sample_api_data(), favourites)
+    account = entry.runtime_data
+    account._closed = True
+    account._favourites_fetched -= FAVOURITES_INTERVAL
+    items = AsyncMock(return_value=[])
+    with (
+        patch("custom_components.rohlikcz.hub.RohlikAPI.get_data",
+              new=AsyncMock(return_value=sample_api_data())),
+        patch("rohlik_api.services.products.ProductService.get_favourites", new=favourites),
+        patch.object(account, "_update_next_order_items", new=items),
+    ):
+        await account._async_update_data()
+    assert favourites.await_count == 1
+    items.assert_not_awaited()

@@ -479,18 +479,22 @@ class FirstSlotSensor(BaseEntity, SensorEntity):
         return self.entity_description.picture
 
 
+#: Free delivery windows listed in the delivery slots sensor's attributes.
+NEXT_SLOTS = 5
+
+
 class DeliverySlotsSensor(BaseEntity, SensorEntity):
     """All delivery windows of the coming days (one-hour and 15-minute).
 
-    The state is the number of windows that still have free capacity; the
-    full list is in the ``slots`` attribute (see RohlikAccount.delivery_slots).
+    The state is the number of windows that still have free capacity. The
+    attributes only hold the next few of them; the full list comes from the
+    ``get_delivery_slots`` action. ``revision`` changes with that list.
     """
 
     _attr_translation_key = "delivery_slots"
     _attr_should_poll = False
     _attr_icon = "mdi:calendar-clock"
-    # Several hundred entries: keep them out of the recorder database.
-    _unrecorded_attributes = frozenset({"slots"})
+    _unrecorded_attributes = frozenset({"next_slots", "revision"})
 
     @property
     def native_value(self) -> int:
@@ -498,7 +502,11 @@ class DeliverySlotsSensor(BaseEntity, SensorEntity):
 
     @property
     def extra_state_attributes(self) -> Mapping[str, Any]:
-        return {"slots": self._rohlik_account.delivery_slots}
+        free = [slot for slot in self._rohlik_account.delivery_slots if slot["free"] > 0]
+        return {
+            "next_slots": free[:NEXT_SLOTS],
+            "revision": self._rohlik_account.delivery_slots_revision,
+        }
 
 
 class FavouritesSensor(BaseEntity, SensorEntity):
@@ -506,11 +514,13 @@ class FavouritesSensor(BaseEntity, SensorEntity):
 
     The state is the number of favourites; the list (name, amount, price,
     picture, in stock) is in the ``products`` attribute. Refreshed hourly.
+    Disabled by default: it costs extra requests, made only while enabled.
     """
 
     _attr_translation_key = "favourites"
     _attr_should_poll = False
     _attr_icon = "mdi:heart-outline"
+    _attr_entity_registry_enabled_default = False
     _unrecorded_attributes = frozenset({"products", "updated"})
 
     @property

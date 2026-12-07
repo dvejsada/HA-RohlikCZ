@@ -1,5 +1,6 @@
 from __future__ import annotations
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -11,6 +12,7 @@ from zoneinfo import ZoneInfo
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.event import async_call_later, async_track_point_in_time
@@ -27,8 +29,6 @@ from rohlik_api import (
     Site,
     TrackingStatus,
     UpcomingOrder,
-    cdn_url_for,
-    image_url,
 )
 
 from .const import (
@@ -565,9 +565,11 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         # request only runs when the order is new or has changed.
         self._next_order_items: list[dict[str, Any]] = []
         self._next_order_items_key: tuple | None = None
-        # Product ID -> picture URL from the product detail, for order lines
-        # without a picture. Pictures rarely change, so each ID is fetched once.
-        self._product_images: dict[str, str] = {}
+        # Delivery windows built from the last timeslots payload (see
+        # delivery_slots), so they are parsed once per refresh, not per read.
+        self._slots_source: Any = None
+        self._slots: list[dict[str, Any]] = []
+        self._slots_revision = ""
         # The user's favourite products (see favourites) and when they were
         # last fetched; None until the first successful fetch.
         self._favourites: list[dict[str, Any]] | None = None
@@ -1021,8 +1023,11 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
             except Exception as err:  # noqa: BLE001 - tracking is optional
                 _LOGGER.debug("Delivery tracking refresh failed: %s", err)
 
-        await self._update_next_order_items(data)
-        await self._update_favourites()
+        # Optional extras; not started once the entry is unloading.
+        if not self._closed:
+            await self._update_next_order_items(data)
+        if not self._closed and self._favourites_enabled(data):
+            await self._update_favourites()
 
         # Initialize order store on first update (only if analytics enabled)
         if self._analytics and not self._order_store and data.get("login"):
@@ -1062,12 +1067,10 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
     async def _update_next_order_items(self, data: dict) -> None:
         """Fetch the line items of the earliest upcoming order when it changed.
 
-        The upcoming-orders payload only carries item count and up to six
-        pictures (``itemImages``), not the item names, so the items come from
-        the order detail. They are fetched again only when the order ID, its
-        item count or its total changes. A picture missing from the detail is
-        filled in from ``itemImages`` by product ID, and failing that from the
-        product detail (cached per product ID).
+        The upcoming-orders payload only carries item count and a few
+        pictures, not the item names, so the items (pictures included) come
+        from the library's ``orders.get_items``. They are fetched again only
+        when the order ID, its item count or its total changes.
         """
         order = get_earliest_order(data.get("next_order") or [])
         if not order or order.get("id") is None:
@@ -1094,27 +1097,17 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
                 self._next_order_items_key = None
             return
 
-        images = {
-            str(entry.get("productId")): entry.get("image")
-            for entry in order.get("itemImages") or []
-            if isinstance(entry, dict) and entry.get("image")
-        }
-        rows = []
-        for item in items:
-            image = item.image or images.get(str(item.id))
-            if not image and item.id is not None:
-                # Not in itemImages (max. 6): ask the product detail, once per ID.
-                image = await self._product_image(item.id)
-            rows.append(
-                {
-                    "id": item.id,
-                    "name": item.name,
-                    "quantity": item.quantity,
-                    "price": item.price,
-                    "textual_amount": item.textual_amount,
-                    "image": image,
-                }
-            )
+        rows = [
+            {
+                "id": item.id,
+                "name": item.name,
+                "quantity": item.quantity,
+                "price": item.price,
+                "textual_amount": item.textual_amount,
+                "image": item.image,
+            }
+            for item in items
+        ]
         self._next_order_items = rows
         self._next_order_items_key = key
 
@@ -1131,6 +1124,18 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
     def favourites_fetched(self) -> datetime | None:
         """When the favourites were last fetched successfully."""
         return self._favourites_fetched
+
+    def _favourites_enabled(self, data: dict) -> bool:
+        """Whether the (disabled by default) favourites sensor is enabled.
+
+        Takes the freshly fetched ``data``: ``self.data`` is still empty on the
+        first refresh.
+        """
+        user_id = (((data.get("login") or {}).get("data") or {}).get("user") or {}).get("id")
+        registry = er.async_get(self.hass)
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{user_id}_favourites")
+        entry = registry.async_get(entity_id) if entity_id else None
+        return entry is not None and entry.disabled_by is None
 
     async def _update_favourites(self, force: bool = False) -> bool:
         """Fetch the favourites when due (hourly) or when forced.
@@ -1180,26 +1185,38 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         """Every delivery window of the coming days, sorted by start.
 
         Parsed from the timeslots data the regular refresh already fetches
-        (no extra request). Compact entries for the dashboard card: ``id``,
+        (no extra request), once per payload. Compact entries: ``id``,
         ``date``, ``day``, ``since``, ``till``, ``minutes``, ``free``
         (percent, 0 = booked out), ``price``, ``premium`` and ``eco``.
         """
         payload = (self.data or {}).get("next_delivery_slot")
-        return [
-            {
-                "id": slot.id,
-                "date": slot.date,
-                "day": slot.day_label,
-                "since": slot.since,
-                "till": slot.till,
-                "minutes": slot.minutes,
-                "free": slot.free_percent,
-                "price": slot.price,
-                "premium": slot.premium,
-                "eco": slot.eco,
-            }
-            for slot in DeliverySlot.list_from_api(payload)
-        ]
+        if payload is not self._slots_source:
+            self._slots_source = payload
+            self._slots = [
+                {
+                    "id": slot.id,
+                    "date": slot.date,
+                    "day": slot.day_label,
+                    "since": slot.since.isoformat() if slot.since else None,
+                    "till": slot.till.isoformat() if slot.till else None,
+                    "minutes": slot.minutes,
+                    "free": slot.free_percent,
+                    "price": slot.price,
+                    "premium": slot.premium,
+                    "eco": slot.eco,
+                }
+                for slot in DeliverySlot.list_from_api(payload)
+            ]
+            self._slots_revision = hashlib.sha1(
+                json.dumps(self._slots, sort_keys=True).encode(), usedforsecurity=False
+            ).hexdigest()[:12]
+        return self._slots
+
+    @property
+    def delivery_slots_revision(self) -> str:
+        """Changes whenever the list of delivery windows changes."""
+        _ = self.delivery_slots
+        return self._slots_revision
 
     async def async_update(self) -> None:
         """Force an immediate full data refresh (the update_data action)."""
@@ -1586,58 +1603,17 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         """Search for a product by name. Returns a SearchResults model (or None)."""
         return await self._client.products.search(product_name, limit, favourite)
 
-    def _image_from_detail(self, detail: dict | None) -> str | None:
-        """Picture URL from a product detail (``/api/v1/products/{id}``).
-
-        The detail carries ``images``, a list of full URLs (seen on Gurkerl.at);
-        the first one is used. ``imgPath`` is a fallback for other shapes.
-        """
-        if not isinstance(detail, dict):
-            return None
-        cdn = cdn_url_for(self._site.base_url)
-        images = detail.get("images")
-        if isinstance(images, list):
-            for candidate in images:
-                url = image_url(candidate, cdn)
-                if url:
-                    return url
-        return image_url(detail.get("imgPath"), cdn)
-
-    async def _product_image(self, product_id: Any) -> str | None:
-        """Picture of one product from its detail, cached per product ID."""
-        key = str(product_id)
-        if key in self._product_images:
-            return self._product_images[key]
-        try:
-            detail = await self._client.products.get_detail(int(product_id))
-        except Exception as err:  # noqa: BLE001 - optional extra, must never fail the refresh
-            _LOGGER.debug("Failed to fetch picture of product %s: %s", product_id, err)
-            return None
-        url = self._image_from_detail(detail)
-        if url:
-            self._product_images[key] = url
-        return url
-
     async def get_product(self, product_id: int) -> dict[str, Any]:
-        """Name, price, stock and picture of one product, by ID.
-
-        Name, price and stock come from the product card, the picture from the
-        product detail (``images``, see ``_image_from_detail``). The raw detail
-        is returned as well.
-        """
-        cards = await self._client.products.get_cards([product_id])
-        detail = await self._client.products.get_detail(product_id)
-        card = cards[0] if cards else None
-        detail = detail if isinstance(detail, dict) else {}
+        """Name, price, stock and picture of one product, by ID."""
+        product = await self._client.products.get_product(product_id)
         return {
             "product_id": product_id,
-            "found": card is not None or bool(detail),
-            "name": card.name if card else detail.get("name"),
-            "price": card.price if card else None,
-            "currency": card.currency if card else None,
-            "in_stock": card.in_stock if card else None,
-            "image": self._image_from_detail(detail),
-            "detail": detail,
+            "found": product is not None,
+            "name": product.name if product else None,
+            "price": product.price if product else None,
+            "currency": product.currency if product else None,
+            "in_stock": product.in_stock if product else None,
+            "image": product.image if product else None,
         }
 
     async def get_shopping_list(self, shopping_list_id: str):
