@@ -1,5 +1,6 @@
 from __future__ import annotations
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -11,6 +12,7 @@ from zoneinfo import ZoneInfo
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.event import async_call_later, async_track_point_in_time
@@ -20,6 +22,7 @@ from homeassistant.util import dt as dt_util
 from rohlik_api import (
     CourierPosition,
     DeliveryTracking,
+    DeliverySlot,
     InvalidCredentialsError,
     RohlikAPI,
     RohlikAPIError,
@@ -33,9 +36,13 @@ from .const import (
     DEFAULT_AUTO_REFRESH_ETA, DEFAULT_ETA_REFRESH_INTERVAL, DEFAULT_LAST_MILE_LEAD,
 )
 from .eta import MAX_OVERDUE, DeliveryEtaTracker, eta_storage_key, soonest_upcoming
+from .utils import get_earliest_order
 
 #: How often the integration refreshes data from the Rohlik API.
 UPDATE_INTERVAL = timedelta(seconds=600)
+#: The favourites list changes rarely and costs one request per 50 products,
+#: so it is refreshed far less often than the rest of the data.
+FAVOURITES_INTERVAL = timedelta(hours=1)
 
 #: Longest a cart action waits for the cart re-read after its change is done.
 CART_REFRESH_TIMEOUT = 10
@@ -553,6 +560,20 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         self._analytics: list[str] = analytics or []
         self._top_n: int = top_n
         self._hide_discontinued: bool = hide_discontinued
+        # Line items of the earliest upcoming order (see next_order_items) and
+        # the (order id, item count, total) they were fetched for, so the extra
+        # request only runs when the order is new or has changed.
+        self._next_order_items: list[dict[str, Any]] = []
+        self._next_order_items_key: tuple | None = None
+        # Delivery windows built from the last timeslots payload (see
+        # delivery_slots), so they are parsed once per refresh, not per read.
+        self._slots_source: Any = None
+        self._slots: list[dict[str, Any]] = []
+        self._slots_revision = ""
+        # The user's favourite products (see favourites) and when they were
+        # last fetched; None until the first successful fetch.
+        self._favourites: list[dict[str, Any]] | None = None
+        self._favourites_fetched: datetime | None = None
 
     @property
     def analytics_enabled(self) -> bool:
@@ -620,6 +641,11 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
     @property
     def is_ordered(self) -> bool:
         return len(self.data.get('next_order') or []) > 0
+
+    @property
+    def next_order_items(self) -> list[dict[str, Any]]:
+        """Line items (name, quantity, price, image …) of the earliest upcoming order."""
+        return self._next_order_items
 
     @property
     def order_store(self) -> OrderStore | None:
@@ -997,6 +1023,12 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
             except Exception as err:  # noqa: BLE001 - tracking is optional
                 _LOGGER.debug("Delivery tracking refresh failed: %s", err)
 
+        # Optional extras; not started once the entry is unloading.
+        if not self._closed:
+            await self._update_next_order_items(data)
+        if not self._closed and self._favourites_enabled(data):
+            await self._update_favourites()
+
         # Initialize order store on first update (only if analytics enabled)
         if self._analytics and not self._order_store and data.get("login"):
             user_id = str(data["login"]["data"]["user"]["id"])
@@ -1031,6 +1063,160 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
                     data["cart"] = self.data["cart"]
 
         return data
+
+    async def _update_next_order_items(self, data: dict) -> None:
+        """Fetch the line items of the earliest upcoming order when it changed.
+
+        The upcoming-orders payload only carries item count and a few
+        pictures, not the item names, so the items (pictures included) come
+        from the library's ``orders.get_items``. They are fetched again only
+        when the order ID, its item count or its total changes.
+        """
+        order = get_earliest_order(data.get("next_order") or [])
+        if not order or order.get("id") is None:
+            self._next_order_items = []
+            self._next_order_items_key = None
+            return
+
+        total = ((order.get("priceComposition") or {}).get("total") or {}).get("amount")
+        key = (str(order["id"]), order.get("itemsCount"), total)
+        if key == self._next_order_items_key:
+            return
+
+        try:
+            items = await self._client.orders.get_items(int(order["id"]))
+        except Exception as err:  # noqa: BLE001 - optional extra, must never fail the refresh
+            _LOGGER.warning("Failed to fetch items of upcoming order %s: %s", order.get("id"), err)
+            items = None
+
+        if items is None:
+            # Keep the previous list for the same order and retry next refresh;
+            # drop it if it belonged to another order.
+            if self._next_order_items_key and self._next_order_items_key[0] != key[0]:
+                self._next_order_items = []
+                self._next_order_items_key = None
+            return
+
+        rows = [
+            {
+                "id": item.id,
+                "name": item.name,
+                "quantity": item.quantity,
+                "price": item.price,
+                "textual_amount": item.textual_amount,
+                "image": item.image,
+            }
+            for item in items
+        ]
+        self._next_order_items = rows
+        self._next_order_items_key = key
+
+    @property
+    def favourites(self) -> list[dict[str, Any]] | None:
+        """The user's favourite products, or None if not fetched (yet).
+
+        Each entry has ``id``, ``name``, ``amount``, ``price``, ``currency``,
+        ``in_stock``, ``on_sale`` and ``image``.
+        """
+        return self._favourites
+
+    @property
+    def favourites_fetched(self) -> datetime | None:
+        """When the favourites were last fetched successfully."""
+        return self._favourites_fetched
+
+    def _favourites_enabled(self, data: dict) -> bool:
+        """Whether the (disabled by default) favourites sensor is enabled.
+
+        Takes the freshly fetched ``data``: ``self.data`` is still empty on the
+        first refresh.
+        """
+        user_id = (((data.get("login") or {}).get("data") or {}).get("user") or {}).get("id")
+        registry = er.async_get(self.hass)
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{user_id}_favourites")
+        entry = registry.async_get(entity_id) if entity_id else None
+        return entry is not None and entry.disabled_by is None
+
+    async def _update_favourites(self, force: bool = False) -> bool:
+        """Fetch the favourites when due (hourly) or when forced.
+
+        Optional extra: a failure is logged and keeps the previous list, it
+        never fails the regular refresh. Returns True when a new list arrived.
+        """
+        now = datetime.now(self._timezone)
+        if (
+            not force
+            and self._favourites_fetched is not None
+            and now - self._favourites_fetched < FAVOURITES_INTERVAL
+        ):
+            return False
+        try:
+            cards = await self._client.products.get_favourites()
+        except Exception as err:  # noqa: BLE001 - optional extra, must never fail the refresh
+            _LOGGER.warning("Failed to fetch favourite products: %s", err)
+            cards = None
+        if cards is None:
+            # Retry at the next refresh rather than waiting another hour.
+            return False
+        self._favourites = [
+            {
+                "id": card.id,
+                "name": card.name,
+                "amount": card.amount,
+                "price": card.price,
+                "currency": card.currency,
+                "in_stock": card.in_stock,
+                "on_sale": card.on_sale,
+                "image": card.image,
+            }
+            for card in cards
+        ]
+        self._favourites_fetched = now
+        return True
+
+    async def refresh_favourites(self) -> list[dict[str, Any]] | None:
+        """Fetch the favourites now and notify entities (service call)."""
+        if await self._update_favourites(force=True):
+            self.async_update_listeners()
+        return self._favourites
+
+    @property
+    def delivery_slots(self) -> list[dict[str, Any]]:
+        """Every delivery window of the coming days, sorted by start.
+
+        Parsed from the timeslots data the regular refresh already fetches
+        (no extra request), once per payload. Compact entries: ``id``,
+        ``date``, ``day``, ``since``, ``till``, ``minutes``, ``free``
+        (percent, 0 = booked out), ``price``, ``premium`` and ``eco``.
+        """
+        payload = (self.data or {}).get("next_delivery_slot")
+        if payload is not self._slots_source:
+            self._slots_source = payload
+            self._slots = [
+                {
+                    "id": slot.id,
+                    "date": slot.date,
+                    "day": slot.day_label,
+                    "since": slot.since.isoformat() if slot.since else None,
+                    "till": slot.till.isoformat() if slot.till else None,
+                    "minutes": slot.minutes,
+                    "free": slot.free_percent,
+                    "price": slot.price,
+                    "premium": slot.premium,
+                    "eco": slot.eco,
+                }
+                for slot in DeliverySlot.list_from_api(payload)
+            ]
+            self._slots_revision = hashlib.sha1(
+                json.dumps(self._slots, sort_keys=True).encode(), usedforsecurity=False
+            ).hexdigest()[:12]
+        return self._slots
+
+    @property
+    def delivery_slots_revision(self) -> str:
+        """Changes whenever the list of delivery windows changes."""
+        _ = self.delivery_slots
+        return self._slots_revision
 
     async def async_update(self) -> None:
         """Force an immediate full data refresh (the update_data action)."""
@@ -1416,6 +1602,19 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
     async def search_product(self, product_name: str, limit: int = 10, favourite: bool = False):
         """Search for a product by name. Returns a SearchResults model (or None)."""
         return await self._client.products.search(product_name, limit, favourite)
+
+    async def get_product(self, product_id: int) -> dict[str, Any]:
+        """Name, price, stock and picture of one product, by ID."""
+        product = await self._client.products.get_product(product_id)
+        return {
+            "product_id": product_id,
+            "found": product is not None,
+            "name": product.name if product else None,
+            "price": product.price if product else None,
+            "currency": product.currency if product else None,
+            "in_stock": product.in_stock if product else None,
+            "image": product.image if product else None,
+        }
 
     async def get_shopping_list(self, shopping_list_id: str):
         """Get a shopping list by ID. Returns a ShoppingList model."""

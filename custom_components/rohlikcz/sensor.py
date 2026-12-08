@@ -80,6 +80,9 @@ async def async_setup_entry(
 
     if rohlik_hub.has_address:
         entities.extend(FirstSlotSensor(rohlik_hub, d) for d in SLOT_DESCRIPTIONS)
+        entities.append(DeliverySlotsSensor(rohlik_hub))
+
+    entities.append(FavouritesSensor(rohlik_hub))
 
     # Only add premium days remaining if the user is premium
     if (rohlik_hub.data.get('login', {}).get('data', {}).get('user', {}).get('premium') or {}).get('active', False):
@@ -474,6 +477,68 @@ class FirstSlotSensor(BaseEntity, SensorEntity):
     @property
     def entity_picture(self) -> str | None:
         return self.entity_description.picture
+
+
+#: Free delivery windows listed in the delivery slots sensor's attributes.
+NEXT_SLOTS = 5
+
+
+class DeliverySlotsSensor(BaseEntity, SensorEntity):
+    """All delivery windows of the coming days (one-hour and 15-minute).
+
+    The state is the number of windows that still have free capacity. The
+    attributes only hold the next few of them; the full list comes from the
+    ``get_delivery_slots`` action. ``revision`` changes with that list.
+    """
+
+    _attr_translation_key = "delivery_slots"
+    _attr_should_poll = False
+    _attr_icon = "mdi:calendar-clock"
+    _unrecorded_attributes = frozenset({"next_slots", "revision"})
+
+    @property
+    def native_value(self) -> int:
+        return sum(1 for slot in self._rohlik_account.delivery_slots if slot["free"] > 0)
+
+    @property
+    def extra_state_attributes(self) -> Mapping[str, Any]:
+        free = [slot for slot in self._rohlik_account.delivery_slots if slot["free"] > 0]
+        return {
+            "next_slots": free[:NEXT_SLOTS],
+            "revision": self._rohlik_account.delivery_slots_revision,
+        }
+
+
+class FavouritesSensor(BaseEntity, SensorEntity):
+    """The user's favourite products.
+
+    The state is the number of favourites; the list (name, amount, price,
+    picture, in stock) is in the ``products`` attribute. Refreshed hourly.
+    Disabled by default: it costs extra requests, made only while enabled.
+    """
+
+    _attr_translation_key = "favourites"
+    _attr_should_poll = False
+    _attr_icon = "mdi:heart-outline"
+    _attr_entity_registry_enabled_default = False
+    _unrecorded_attributes = frozenset({"products", "updated"})
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._rohlik_account.favourites is not None
+
+    @property
+    def native_value(self) -> int | None:
+        favourites = self._rohlik_account.favourites
+        return None if favourites is None else len(favourites)
+
+    @property
+    def extra_state_attributes(self) -> Mapping[str, Any]:
+        fetched = self._rohlik_account.favourites_fetched
+        return {
+            "products": self._rohlik_account.favourites or [],
+            "updated": fetched.isoformat() if fetched else None,
+        }
 
 
 class FirstDeliverySensor(BaseEntity, SensorEntity):
