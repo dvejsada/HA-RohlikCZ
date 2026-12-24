@@ -1,5 +1,11 @@
 # 🛒 Rohlík.cz Integration for Home Assistant
 
+> [!CAUTION]
+> **The integration no longer works due to a change on Rohlík's side (December 2026).**
+> The shops now require a browser security check (Cloudflare Turnstile) at login, which this integration cannot complete, so logging in fails with "Failed to connect to the shop". Your credentials are not the problem. This is confirmed on Rohlík.cz and Knuspr.de; assume the other shops are affected too.
+>
+> An installation that is still logged in stops working at its next login, for example after a restart or reload of the integration. There is currently no fix or workaround. Follow [issue #125](https://github.com/dvejsada/HA-RohlikCZ/issues/125) for updates.
+
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
 [![GitHub release](https://img.shields.io/github/v/release/dvejsada/HA-RohlikCZ)](https://github.com/dvejsada/HA-RohlikCZ/releases)
 [![HA Version](https://img.shields.io/badge/Home%20Assistant-%3E%3D2025.2-blue)](https://www.home-assistant.io/)
