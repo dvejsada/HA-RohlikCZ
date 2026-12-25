@@ -3,6 +3,14 @@
     "step": {
       "user": {
         "title": "Účet Rohlík",
+        "description": "Jak se chcete přihlásit? Obchody momentálně blokují přihlášení e-mailem a heslem, takže zatím může fungovat jen relace z prohlížeče.",
+        "menu_options": {
+          "password": "E-mail a heslo",
+          "browser_session": "Relace z prohlížeče (experimentální)"
+        }
+      },
+      "password": {
+        "title": "Účet Rohlík",
         "description": "Vyberte obchod a zadejte do něj své přihlašovací údaje.",
         "data": {
           "site": "Obchod",
@@ -13,6 +21,18 @@
           "site": "Obchod skupiny Rohlík, u kterého máte účet.",
           "email": "Váš e-mail pro přihlášení do obchodu",
           "password": "Vaše heslo pro přihlášení do obchodu"
+        }
+      },
+      "browser_session": {
+        "title": "Relace z prohlížeče",
+        "description": "1. Přihlaste se do obchodu v anonymním okně prohlížeče.\n2. Otevřete vývojářské nástroje (F12) a v nich **Application** (Aplikace) nebo **Storage** (Úložiště) → **Cookies**.\n3. Zkopírujte hodnotu cookie, jejíž název začíná na `PHPSESSION`.\n4. Zavřete okno **bez odhlášení**, odhlášením by relace skončila.\n\nCookie umožňuje plný přístup k vašemu účtu. Nikomu ji nedávejte.",
+        "data": {
+          "site": "Obchod",
+          "session_cookie": "Cookie relace"
+        },
+        "data_description": {
+          "site": "Obchod skupiny Rohlík, u kterého máte účet.",
+          "session_cookie": "Hodnota cookie, nebo celá hlavička Cookie"
         }
       },
       "analytics": {
@@ -28,6 +48,14 @@
           "hide_discontinued": "Vyloučit zrušené produkty z top kategorií a položek."
         }
       },
+      "reauth_method": {
+        "title": "Opětovné přihlášení",
+        "description": "Přihlášení účtu {email} přestalo fungovat. Buď už neplatí heslo, nebo obchod tento způsob přihlášení blokuje. Jak chcete pokračovat?",
+        "menu_options": {
+          "reauth_confirm": "E-mail a heslo",
+          "reauth_session": "Relace z prohlížeče (experimentální)"
+        }
+      },
       "reauth_confirm": {
         "title": "Opětovné přihlášení k účtu Rohlík",
         "description": "Uložené přihlašovací údaje pro {email} již nejsou platné. Zadejte znovu heslo.",
@@ -35,25 +63,59 @@
           "password": "Heslo"
         }
       },
+      "reauth_session": {
+        "title": "Relace z prohlížeče skončila",
+        "description": "Pro účet {account} v obchodě {shop} je potřeba nová relace z prohlížeče.\n\n1. Přihlaste se do obchodu v anonymním okně prohlížeče.\n2. Otevřete vývojářské nástroje (F12) a v nich **Application** (Aplikace) nebo **Storage** (Úložiště) → **Cookies**.\n3. Zkopírujte hodnotu cookie, jejíž název začíná na `PHPSESSION`.\n4. Zavřete okno **bez odhlášení**, odhlášením by relace skončila.\n\nCookie umožňuje plný přístup k vašemu účtu. Nikomu ji nedávejte.",
+        "data": {
+          "session_cookie": "Cookie relace"
+        },
+        "data_description": {
+          "session_cookie": "Hodnota cookie, nebo celá hlavička Cookie"
+        }
+      },
       "reconfigure": {
-        "title": "Změna obchodu",
-        "description": "Vyberte obchod, u kterého je účet {email}, a zadejte jeho heslo.",
+        "title": "Změna obchodu nebo přihlášení",
+        "description": "Jak se chcete přihlásit? Entity i historie zůstanou zachovány.",
+        "menu_options": {
+          "reconfigure_password": "E-mail a heslo",
+          "reconfigure_session": "Relace z prohlížeče (experimentální)"
+        }
+      },
+      "reconfigure_password": {
+        "title": "E-mail a heslo",
+        "description": "Vyberte obchod, u kterého máte účet, a zadejte přihlašovací údaje.",
         "data": {
           "site": "Obchod",
+          "email": "E-mail",
           "password": "Heslo"
+        }
+      },
+      "reconfigure_session": {
+        "title": "Relace z prohlížeče",
+        "description": "1. Přihlaste se do obchodu v anonymním okně prohlížeče.\n2. Otevřete vývojářské nástroje (F12) a v nich **Application** (Aplikace) nebo **Storage** (Úložiště) → **Cookies**.\n3. Zkopírujte hodnotu cookie, jejíž název začíná na `PHPSESSION`.\n4. Zavřete okno **bez odhlášení**, odhlášením by relace skončila.\n\nCookie umožňuje plný přístup k vašemu účtu. Nikomu ji nedávejte.",
+        "data": {
+          "site": "Obchod",
+          "session_cookie": "Cookie relace"
+        },
+        "data_description": {
+          "site": "Obchod skupiny Rohlík, u kterého máte účet.",
+          "session_cookie": "Hodnota cookie, nebo celá hlavička Cookie"
         }
       }
     },
     "error": {
       "cannot_connect": "Připojení k obchodu selhalo",
       "invalid_auth": "Neplatné přihlašovací údaje",
-      "unknown": "Neočekávaná chyba"
+      "unknown": "Neočekávaná chyba",
+      "login_blocked": "Obchod přihlášení zablokoval bezpečnostní kontrolou. E-mail a heslo mohou být správné. Použijte místo toho relaci z prohlížeče.",
+      "invalid_cookie": "Zadaný text neobsahuje platnou cookie relace",
+      "session_not_logged_in": "Obchod tuto relaci nepovažuje za přihlášenou. Cookie zkopírujte až po přihlášení a neodhlašujte se."
     },
     "abort": {
       "already_configured": "Účet je již nakonfigurován",
       "reauth_successful": "Opětovné přihlášení proběhlo úspěšně",
       "wrong_account": "Přihlašovací údaje patří jinému účtu Rohlik",
-      "reconfigure_successful": "Účet byl přesunut do vybraného obchodu"
+      "reconfigure_successful": "Změny byly uloženy"
     }
   },
   "options": {

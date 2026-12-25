@@ -24,6 +24,7 @@ from rohlik_api import (
     DeliveryTracking,
     DeliverySlot,
     InvalidCredentialsError,
+    LoginBlockedError,
     RohlikAPI,
     RohlikAPIError,
     Site,
@@ -40,6 +41,9 @@ from .utils import get_earliest_order
 
 #: How often the integration refreshes data from the Rohlik API.
 UPDATE_INTERVAL = timedelta(seconds=600)
+# The user has to sign in again: wrong credentials, an ended browser session (a
+# subclass of InvalidCredentialsError), or a login the shop refuses.
+SIGN_IN_ERRORS = (InvalidCredentialsError, LoginBlockedError)
 #: The favourites list changes rarely and costs one request per 50 products,
 #: so it is refreshed far less often than the rest of the data.
 FAVOURITES_INTERVAL = timedelta(hours=1)
@@ -495,8 +499,13 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         auto_refresh_eta: bool = DEFAULT_AUTO_REFRESH_ETA,
         eta_refresh_interval: int = DEFAULT_ETA_REFRESH_INTERVAL,
         last_mile_lead: int = DEFAULT_LAST_MILE_LEAD,
+        session_cookie: str | None = None,
     ) -> None:
-        """Initialize account info."""
+        """Initialize account info.
+
+        With ``session_cookie`` the account uses that browser session, and the
+        username and password are ignored.
+        """
         super().__init__(
             hass,
             _LOGGER,
@@ -515,9 +524,14 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         # second Rohlik account. The client logs in lazily and re-authenticates
         # transparently on a 401, reusing this session across calls.
         self._session = async_create_clientsession(hass)
-        self._client = RohlikAPI(
-            self._username, self._password, base_url=self._site.base_url, session=self._session
-        )
+        if session_cookie:
+            self._client = RohlikAPI.from_session_cookie(
+                session_cookie, base_url=self._site.base_url, session=self._session
+            )
+        else:
+            self._client = RohlikAPI(
+                self._username, self._password, base_url=self._site.base_url, session=self._session
+            )
         self._order_store: OrderStore | None = None
         self._last_refresh: datetime | None = None
         # The soonest order's delivery ETA, shared by the delivery-time entities.
@@ -1007,8 +1021,10 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         cart_version = self._cart_version
         try:
             data = await self._client.get_data()
-        except InvalidCredentialsError as err:
-            # Credentials are no longer valid - trigger the reauth flow.
+        except SIGN_IN_ERRORS as err:
+            # Credentials or the browser session are no longer valid, or the
+            # shop blocks the login: trigger the reauth flow. Retrying would
+            # only repeat a login the shop has already refused.
             raise ConfigEntryAuthFailed(str(err)) from err
         except RohlikAPIError as err:
             raise UpdateFailed(str(err)) from err
@@ -1058,7 +1074,7 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
                         data["cart"] = await self._client.cart.get_content()
                 except Exception as err:  # noqa: BLE001 - keep the re-read cart
                     _LOGGER.warning("Cart re-read after refresh failed: %s", err)
-                    if isinstance(err, InvalidCredentialsError):
+                    if isinstance(err, SIGN_IN_ERRORS):
                         self._start_reauth()
                     data["cart"] = self.data["cart"]
 
@@ -1510,7 +1526,8 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         self._eta_stale_unsub = self._eta_poll_unsub = None
         self._eta_poll_due = None
         await self._eta.async_close()
-        # Logs out (best-effort) and leaves the injected session alone. The
+        # Logs out (best-effort; a browser session is left logged in, so it
+        # survives a reload) and leaves the injected session alone. The
         # session came from async_create_clientsession during entry setup, so
         # Home Assistant detaches it itself when the entry unloads - closing it
         # here would only trip the "custom integration closes the Home
@@ -1529,7 +1546,7 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
             self.config_entry.async_start_reauth(self.hass)
 
     def _cart_error(self, action: str, err: RohlikAPIError) -> HomeAssistantError:
-        if isinstance(err, InvalidCredentialsError):
+        if isinstance(err, SIGN_IN_ERRORS):
             self._start_reauth()
         return HomeAssistantError(f"{action}: {err}")
 
@@ -1554,7 +1571,7 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
             try:
                 async with asyncio.timeout(CART_REFRESH_TIMEOUT):
                     cart = await self._client.cart.get_content()
-            except InvalidCredentialsError as err:
+            except SIGN_IN_ERRORS as err:
                 # Retrying would only fail the same way.
                 _LOGGER.warning("Cart refresh failed: %s", err)
                 self._cart_covered = covers
@@ -1664,7 +1681,7 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         for done, order_field_id in enumerate(order_field_ids):
             try:
                 await self._client.cart.delete_item(order_field_id)
-            except InvalidCredentialsError as err:
+            except SIGN_IN_ERRORS as err:
                 # The rest would fail the same way. No cart re-read either: it
                 # would only log in again with the credentials that just failed.
                 deleted = done - len(failed)

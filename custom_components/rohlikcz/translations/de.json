@@ -3,6 +3,14 @@
     "step": {
       "user": {
         "title": "Shop-Konto",
+        "description": "Wie möchtest du dich anmelden? Die Shops blockieren derzeit die Anmeldung mit E-Mail und Passwort, daher funktioniert vorerst eventuell nur eine Browser-Sitzung.",
+        "menu_options": {
+          "password": "E-Mail und Passwort",
+          "browser_session": "Browser-Sitzung (experimentell)"
+        }
+      },
+      "password": {
+        "title": "Shop-Konto",
         "description": "Wähle deinen Shop und gib die zugehörigen Zugangsdaten ein.",
         "data": {
           "site": "Shop",
@@ -13,6 +21,18 @@
           "site": "Der Shop der Rohlík-Gruppe, bei dem du ein Konto hast.",
           "email": "Die E-Mail-Adresse deines Shop-Kontos",
           "password": "Das Passwort deines Shop-Kontos"
+        }
+      },
+      "browser_session": {
+        "title": "Browser-Sitzung",
+        "description": "1. Melde dich in einem privaten Browserfenster beim Shop an.\n2. Öffne die Entwicklertools (F12) und dort **Application** (Anwendung) oder **Storage** (Web-Speicher) → **Cookies**.\n3. Kopiere den Wert des Cookies, dessen Name mit `PHPSESSION` beginnt.\n4. Schließe das Fenster, **ohne dich abzumelden**. Eine Abmeldung würde die Sitzung beenden.\n\nDas Cookie gewährt vollen Zugriff auf dein Konto. Gib es niemals weiter.",
+        "data": {
+          "site": "Shop",
+          "session_cookie": "Sitzungscookie"
+        },
+        "data_description": {
+          "site": "Der Shop der Rohlík-Gruppe, bei dem du ein Konto hast.",
+          "session_cookie": "Der Wert des Cookies oder der gesamte Cookie-Header"
         }
       },
       "analytics": {
@@ -28,6 +48,14 @@
           "hide_discontinued": "Nicht mehr angebotene Produkte aus den Top-Kategorien und Top-Artikeln ausschließen."
         }
       },
+      "reauth_method": {
+        "title": "Erneut anmelden",
+        "description": "Die Anmeldung als {email} funktioniert nicht mehr. Entweder ist das Passwort nicht mehr gültig oder der Shop blockiert diese Art der Anmeldung. Wie möchtest du fortfahren?",
+        "menu_options": {
+          "reauth_confirm": "E-Mail und Passwort",
+          "reauth_session": "Browser-Sitzung (experimentell)"
+        }
+      },
       "reauth_confirm": {
         "title": "Shop-Konto erneut authentifizieren",
         "description": "Die gespeicherten Zugangsdaten für {email} sind nicht mehr gültig. Gib das Passwort erneut ein.",
@@ -35,25 +63,59 @@
           "password": "Passwort"
         }
       },
+      "reauth_session": {
+        "title": "Browser-Sitzung beendet",
+        "description": "Für {account} bei {shop} wird eine neue Browser-Sitzung benötigt.\n\n1. Melde dich in einem privaten Browserfenster beim Shop an.\n2. Öffne die Entwicklertools (F12) und dort **Application** (Anwendung) oder **Storage** (Web-Speicher) → **Cookies**.\n3. Kopiere den Wert des Cookies, dessen Name mit `PHPSESSION` beginnt.\n4. Schließe das Fenster, **ohne dich abzumelden**. Eine Abmeldung würde die Sitzung beenden.\n\nDas Cookie gewährt vollen Zugriff auf dein Konto. Gib es niemals weiter.",
+        "data": {
+          "session_cookie": "Sitzungscookie"
+        },
+        "data_description": {
+          "session_cookie": "Der Wert des Cookies oder der gesamte Cookie-Header"
+        }
+      },
       "reconfigure": {
-        "title": "Shop wechseln",
-        "description": "Wähle den Shop aus, zu dem das Konto {email} gehört, und gib das Passwort ein.",
+        "title": "Shop oder Anmeldung ändern",
+        "description": "Wie möchtest du dich anmelden? Deine Entitäten und der Verlauf bleiben erhalten.",
+        "menu_options": {
+          "reconfigure_password": "E-Mail und Passwort",
+          "reconfigure_session": "Browser-Sitzung (experimentell)"
+        }
+      },
+      "reconfigure_password": {
+        "title": "E-Mail und Passwort",
+        "description": "Wähle den Shop, bei dem du dein Konto hast, und gib die Zugangsdaten ein.",
         "data": {
           "site": "Shop",
+          "email": "E-Mail",
           "password": "Passwort"
+        }
+      },
+      "reconfigure_session": {
+        "title": "Browser-Sitzung",
+        "description": "1. Melde dich in einem privaten Browserfenster beim Shop an.\n2. Öffne die Entwicklertools (F12) und dort **Application** (Anwendung) oder **Storage** (Web-Speicher) → **Cookies**.\n3. Kopiere den Wert des Cookies, dessen Name mit `PHPSESSION` beginnt.\n4. Schließe das Fenster, **ohne dich abzumelden**. Eine Abmeldung würde die Sitzung beenden.\n\nDas Cookie gewährt vollen Zugriff auf dein Konto. Gib es niemals weiter.",
+        "data": {
+          "site": "Shop",
+          "session_cookie": "Sitzungscookie"
+        },
+        "data_description": {
+          "site": "Der Shop der Rohlík-Gruppe, bei dem du ein Konto hast.",
+          "session_cookie": "Der Wert des Cookies oder der gesamte Cookie-Header"
         }
       }
     },
     "error": {
       "cannot_connect": "Verbindung zum Shop fehlgeschlagen",
       "invalid_auth": "Ungültige E-Mail-Adresse oder ungültiges Passwort",
-      "unknown": "Unerwarteter Fehler"
+      "unknown": "Unerwarteter Fehler",
+      "login_blocked": "Der Shop hat die Anmeldung durch eine Sicherheitsprüfung blockiert. E-Mail und Passwort sind möglicherweise richtig. Verwende stattdessen eine Browser-Sitzung.",
+      "invalid_cookie": "Die Eingabe enthält kein gültiges Sitzungscookie",
+      "session_not_logged_in": "Der Shop erkennt diese Sitzung nicht als angemeldet. Kopiere das Cookie erst nach der Anmeldung und melde dich nicht ab."
     },
     "abort": {
       "already_configured": "Das Konto ist bereits eingerichtet",
       "reauth_successful": "Erneute Authentifizierung erfolgreich",
       "wrong_account": "Die Zugangsdaten gehören zu einem anderen Shop-Konto",
-      "reconfigure_successful": "Das Konto wurde zum ausgewählten Shop verschoben"
+      "reconfigure_successful": "Die Änderungen wurden gespeichert"
     }
   },
   "options": {

@@ -3,6 +3,14 @@
     "step": {
       "user": {
         "title": "Rohlík account",
+        "description": "How do you want to sign in? The shops currently block signing in with email and password, so for now only a browser session may work.",
+        "menu_options": {
+          "password": "Email and password",
+          "browser_session": "Browser session (experimental)"
+        }
+      },
+      "password": {
+        "title": "Rohlík account",
         "description": "Choose your shop and enter its login credentials.",
         "data": {
           "site": "Shop",
@@ -13,6 +21,18 @@
           "site": "The Rohlík Group shop your account is with.",
           "email": "Your shop account email",
           "password": "Your shop account password"
+        }
+      },
+      "browser_session": {
+        "title": "Browser session",
+        "description": "1. Log in to the shop in a private browser window.\n2. Open the developer tools (F12), then **Application** or **Storage** → **Cookies**.\n3. Copy the value of the cookie whose name starts with `PHPSESSION`.\n4. Close the window **without logging out**, which would end the session.\n\nThe cookie gives full access to your account. Never share it.",
+        "data": {
+          "site": "Shop",
+          "session_cookie": "Session cookie"
+        },
+        "data_description": {
+          "site": "The Rohlík Group shop your account is with.",
+          "session_cookie": "The value of the cookie, or the whole Cookie header"
         }
       },
       "analytics": {
@@ -28,6 +48,14 @@
           "hide_discontinued": "Exclude discontinued products from top categories and items."
         }
       },
+      "reauth_method": {
+        "title": "Sign in again",
+        "description": "Signing in as {email} no longer works. Either the password is no longer valid, or the shop blocks this kind of login. How do you want to continue?",
+        "menu_options": {
+          "reauth_confirm": "Email and password",
+          "reauth_session": "Browser session (experimental)"
+        }
+      },
       "reauth_confirm": {
         "title": "Re-authenticate Rohlík account",
         "description": "The stored credentials for {email} are no longer valid. Enter the password again.",
@@ -35,25 +63,59 @@
           "password": "Password"
         }
       },
+      "reauth_session": {
+        "title": "Browser session has ended",
+        "description": "A new browser session is needed for {account} at {shop}.\n\n1. Log in to the shop in a private browser window.\n2. Open the developer tools (F12), then **Application** or **Storage** → **Cookies**.\n3. Copy the value of the cookie whose name starts with `PHPSESSION`.\n4. Close the window **without logging out**, which would end the session.\n\nThe cookie gives full access to your account. Never share it.",
+        "data": {
+          "session_cookie": "Session cookie"
+        },
+        "data_description": {
+          "session_cookie": "The value of the cookie, or the whole Cookie header"
+        }
+      },
       "reconfigure": {
-        "title": "Change shop",
-        "description": "Choose the shop that the account {email} is with, and enter its password.",
+        "title": "Change shop or sign-in",
+        "description": "How do you want to sign in? Your entities and history are kept.",
+        "menu_options": {
+          "reconfigure_password": "Email and password",
+          "reconfigure_session": "Browser session (experimental)"
+        }
+      },
+      "reconfigure_password": {
+        "title": "Email and password",
+        "description": "Choose the shop your account is with, and enter its login credentials.",
         "data": {
           "site": "Shop",
+          "email": "Email",
           "password": "Password"
+        }
+      },
+      "reconfigure_session": {
+        "title": "Browser session",
+        "description": "1. Log in to the shop in a private browser window.\n2. Open the developer tools (F12), then **Application** or **Storage** → **Cookies**.\n3. Copy the value of the cookie whose name starts with `PHPSESSION`.\n4. Close the window **without logging out**, which would end the session.\n\nThe cookie gives full access to your account. Never share it.",
+        "data": {
+          "site": "Shop",
+          "session_cookie": "Session cookie"
+        },
+        "data_description": {
+          "site": "The Rohlík Group shop your account is with.",
+          "session_cookie": "The value of the cookie, or the whole Cookie header"
         }
       }
     },
     "error": {
       "cannot_connect": "Failed to connect to the shop",
       "invalid_auth": "Invalid email or password",
-      "unknown": "Unexpected error"
+      "unknown": "Unexpected error",
+      "login_blocked": "The shop blocked the login with a security check. Your email and password may be correct. Use a browser session instead.",
+      "invalid_cookie": "This does not contain a valid session cookie",
+      "session_not_logged_in": "The shop does not recognise this session as logged in. Copy the cookie only after logging in, and do not log out."
     },
     "abort": {
       "already_configured": "Account is already configured",
       "reauth_successful": "Re-authentication was successful",
       "wrong_account": "The credentials are for a different Rohlik account",
-      "reconfigure_successful": "The account was moved to the selected shop"
+      "reconfigure_successful": "The changes were saved"
     }
   },
   "options": {

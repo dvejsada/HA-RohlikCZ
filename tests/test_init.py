@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
+import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
@@ -14,7 +15,15 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from rohlik_api import APIRequestFailedError, Cart, CartItem, InvalidCredentialsError
+from rohlik_api import (
+    APIRequestFailedError,
+    Cart,
+    CartItem,
+    InvalidCredentialsError,
+    LoginBlockedError,
+    SessionExpiredError,
+)
+from rohlik_api.session_auth import SessionAuthManager
 
 from custom_components.rohlikcz.const import CONF_ANALYTICS, CONF_SITE, DOMAIN
 from custom_components.rohlikcz.hub import OrderStore, RohlikAccount
@@ -279,12 +288,22 @@ async def test_calendar_events_available_immediately(hass: HomeAssistant) -> Non
     assert len(response[cal_id]["events"]) == 1
 
 
-async def test_setup_auth_failure_triggers_reauth(hass: HomeAssistant) -> None:
-    """Invalid credentials during setup start a reauth flow."""
+@pytest.mark.parametrize(
+    "error",
+    [
+        InvalidCredentialsError("bad creds"),
+        SessionExpiredError("logged out"),
+        LoginBlockedError("Check failed"),
+    ],
+)
+async def test_setup_auth_failure_triggers_reauth(
+    hass: HomeAssistant, error: Exception
+) -> None:
+    """Invalid credentials, an ended session or a blocked login start a reauth flow."""
     entry = _entry()
     entry.add_to_hass(hass)
 
-    with _patch_get_data(side_effect=InvalidCredentialsError("bad creds")):
+    with _patch_get_data(side_effect=error):
         assert not await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
@@ -295,6 +314,29 @@ async def test_setup_auth_failure_triggers_reauth(hass: HomeAssistant) -> None:
         if flow["context"].get("source") == "reauth"
     ]
     assert len(flows) == 1
+
+
+async def test_browser_session_entry_never_logs_in_or_out(hass: HomeAssistant) -> None:
+    """Setup, reload and unload send neither a login nor a logout request."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="123456",
+        data={"site": "de", "session_cookie": "PHPSESSION_de-production=abc"},
+    )
+    entry.add_to_hass(hass)
+
+    with _patch_get_data(return_value=sample_api_data()), patch(
+        "rohlik_api.http_client.HttpClient.post", new=AsyncMock()
+    ) as post:
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        client = entry.runtime_data._client
+        assert isinstance(client._auth, SessionAuthManager)
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert entry.state is ConfigEntryState.LOADED
+        assert await hass.config_entries.async_unload(entry.entry_id)
+    post.assert_not_called()
 
 
 async def test_setup_connection_error_retries(hass: HomeAssistant) -> None:
