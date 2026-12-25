@@ -4,7 +4,7 @@
 > **Signing in with email and password no longer works due to a change on Rohlík's side (December 2026).**
 > The shops now require a browser security check (Cloudflare Turnstile) at login, which this integration cannot complete, so the login is blocked. Your credentials are not the problem. This is confirmed on Rohlík.cz and Knuspr.de; assume the other shops are affected too. An installation that is still logged in stops working at its next login, for example after a restart, reload or update.
 >
-> **Experimental alternative:** versions newer than 1.4.0-beta2 can use a [session from your browser](#browser-session-experimental) instead. Before you rely on it:
+> **Experimental alternative:** versions from 1.4.0-beta3 can use a [session from your browser](#browser-session-experimental) instead. Before you rely on it:
 > - **It is not known yet how long a session lasts.** When it ends, the integration stops updating until you enter a new cookie.
 > - Reading data was tested on Rohlík.cz only. Changing the cart, and the other shops, have not been tested with a browser session yet.
 > - The cookie gives full access to your shop account. Never share it.
