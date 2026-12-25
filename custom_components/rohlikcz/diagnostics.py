@@ -8,11 +8,16 @@ from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
 from homeassistant.core import HomeAssistant
 
 from . import RohlikConfigEntry
+from .const import CONF_SESSION_COOKIE
 
 # Keys whose values may contain personal data and are redacted from diagnostics.
 TO_REDACT = {
     CONF_EMAIL,
     CONF_PASSWORD,
+    CONF_SESSION_COOKIE,
+    # Session identifiers in the account data.
+    "session",
+    "uniqsid",
     "email",
     "password",
     "phone",

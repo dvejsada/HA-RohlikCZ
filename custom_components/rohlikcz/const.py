@@ -19,6 +19,10 @@ DOMAIN = "rohlikcz"
 CONF_SITE = "site"
 DEFAULT_SITE = "cz"
 
+# Alternative to email and password: the cookie of a session the user opened in
+# a browser, stored as ``name=value``. An entry has either this or a password.
+CONF_SESSION_COOKIE = "session_cookie"
+
 
 def get_site(key: str | None) -> Site:
     """Return the site for a config entry's site key.

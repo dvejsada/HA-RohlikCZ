@@ -12,7 +12,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     DOMAIN, CONF_ANALYTICS, DEFAULT_ANALYTICS,
     CONF_TOP_N, DEFAULT_TOP_N, CONF_HIDE_DISCONTINUED, DEFAULT_HIDE_DISCONTINUED,
-    SERVICE_ADD_TO_CART, CONF_SITE, get_site,
+    SERVICE_ADD_TO_CART, CONF_SITE, CONF_SESSION_COOKIE, get_site,
     CONF_AUTO_REFRESH_ETA, DEFAULT_AUTO_REFRESH_ETA,
     CONF_ETA_REFRESH_INTERVAL, DEFAULT_ETA_REFRESH_INTERVAL,
     CONF_LAST_MILE_LEAD, DEFAULT_LAST_MILE_LEAD,
@@ -55,8 +55,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: RohlikConfigEntry) -> bo
 
     rohlik_hub = RohlikAccount(
         hass,
-        entry.data[CONF_EMAIL],
-        entry.data[CONF_PASSWORD],
+        entry.data.get(CONF_EMAIL, ""),
+        entry.data.get(CONF_PASSWORD, ""),
+        session_cookie=entry.data.get(CONF_SESSION_COOKIE),
         analytics=analytics,
         top_n=top_n,
         hide_discontinued=hide_discontinued,
@@ -75,7 +76,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: RohlikConfigEntry) -> bo
 
     # Performs the first refresh; raises ConfigEntryNotReady on connection
     # failure (retried automatically) or ConfigEntryAuthFailed on bad
-    # credentials (triggers the reauth flow).
+    # credentials, an ended session or a blocked login (triggers the reauth flow).
     await rohlik_hub.async_config_entry_first_refresh()
 
     entry.runtime_data = rohlik_hub
