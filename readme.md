@@ -2,9 +2,15 @@
 
 > [!CAUTION]
 > **Signing in with email and password no longer works due to a change on Rohlík's side (December 2026).**
-> The shops now require a browser security check (Cloudflare Turnstile) at login, which this integration cannot complete, so the login is blocked. Your credentials are not the problem. This is confirmed on Rohlík.cz and Knuspr.de; assume the other shops are affected too.
+> The shops now require a browser security check (Cloudflare Turnstile) at login, which this integration cannot complete, so the login is blocked. Your credentials are not the problem. This is confirmed on Rohlík.cz and Knuspr.de; assume the other shops are affected too. An installation that is still logged in stops working at its next login, for example after a restart, reload or update.
 >
-> An installation that is still logged in stops working at its next login, for example after a restart or reload of the integration. As an experimental alternative, you can sign in with a [browser session](#browser-session-experimental). Follow [issue #125](https://github.com/dvejsada/HA-RohlikCZ/issues/125) for updates.
+> **Experimental alternative:** versions newer than 1.4.0-beta2 can use a [session from your browser](#browser-session-experimental) instead. Before you rely on it:
+> - **It is not known yet how long a session lasts.** When it ends, the integration stops updating until you enter a new cookie.
+> - Reading data was tested on Rohlík.cz only. Changing the cart, and the other shops, have not been tested with a browser session yet.
+> - The cookie gives full access to your shop account. Never share it.
+> - Older versions cannot use a browser session, so make a Home Assistant backup before updating.
+>
+> Follow [issue #125](https://github.com/dvejsada/HA-RohlikCZ/issues/125) for updates, and please report there how it works for you, without posting the cookie.
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
 [![GitHub release](https://img.shields.io/github/v/release/dvejsada/HA-RohlikCZ)](https://github.com/dvejsada/HA-RohlikCZ/releases)
@@ -92,7 +98,7 @@ Good to know:
 - **It is not known yet how long a session lasts.** When it ends, Home Assistant asks you for a new cookie.
 - The integration never logs in or out with the cookie, so the session survives restarts and reloads.
 - To end the session, log out in a browser that uses it. Removing the integration does not end it.
-- Tested on Rohlík.cz only.
+- Only reading data was tested, and only on Rohlík.cz. Changing the cart, and the other shops, have not been tested with a browser session yet.
 
 > [!NOTE]
 > The delivery sensors use the courier's **live delivery tracking** (status, estimated arrival and stops before your order) when the shop provides it. This was verified on Rohlík.cz; for other shops, or when tracking is not available, the **Delivery Time** sensor falls back to the shop's delivery announcement. Announcements that give a clock time work in every shop; "in N minutes" countdowns are currently only understood in Czech. Tracking uses an unofficial endpoint and is not kept across Home Assistant restarts (it is fetched again on the first refresh).
