@@ -1,3 +1,3 @@
 pytest-homeassistant-custom-component
 aioresponses
-rohlik-api@https://github.com/dvejsada/rohlik_api_python/archive/823af11ae10048c5588ba4339c440c6e4081c23e.zip
+rohlik-api@https://github.com/dvejsada/rohlik_api_python/archive/42c065c0fc857d9e37125b1208baaa337bdac9cd.zip
