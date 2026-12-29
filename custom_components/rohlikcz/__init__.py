@@ -19,11 +19,12 @@ from .const import (
 )
 from .eta import ETA_STORE_VERSION, eta_storage_key
 from .hub import RohlikAccount
+from .notifications import NOTIFICATIONS_STORE_VERSION, notifications_storage_key
 from .services import register_services
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[str] = ["sensor", "binary_sensor", "todo", "calendar", "device_tracker"]
+PLATFORMS: list[str] = ["sensor", "binary_sensor", "todo", "calendar", "device_tracker", "event"]
 
 #: Typed config entry whose runtime_data is the coordinator.
 type RohlikConfigEntry = ConfigEntry[RohlikAccount]
@@ -73,6 +74,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: RohlikConfigEntry) -> bo
     # Restore the remembered delivery ETA before the first refresh resolves it,
     # so the delivery-time entities never start from the booked slot alone.
     await rohlik_hub.eta.async_load()
+    # Likewise the last message from the shop that was handled.
+    await rohlik_hub.notifications.async_load()
 
     # Performs the first refresh; raises ConfigEntryNotReady on connection
     # failure (retried automatically) or ConfigEntryAuthFailed on bad
@@ -135,5 +138,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: RohlikConfigEntry) -> b
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Delete the entry's stored delivery ETA state when it is removed."""
+    """Delete the entry's stored state when it is removed."""
     await Store(hass, ETA_STORE_VERSION, eta_storage_key(entry.entry_id)).async_remove()
+    await Store(
+        hass, NOTIFICATIONS_STORE_VERSION, notifications_storage_key(entry.entry_id)
+    ).async_remove()

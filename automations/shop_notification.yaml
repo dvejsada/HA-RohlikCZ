@@ -1,0 +1,26 @@
+alias: Rohlik credits for returned packaging
+description: >-
+  Notifies you when Rohlik sends a message about your account, such as credits
+  for returned packaging, using the "Shop Notification" event entity (disabled
+  by default, enable it first). Advertising is left out by its link: messages
+  about the account have been seen to link to your profile. Remove the last
+  condition to get every message. Replace event.rohlik_cz_shop_notification and
+  the notify action with your own.
+mode: queued
+triggers:
+  - trigger: state
+    entity_id: event.rohlik_cz_shop_notification
+    # Keeps a restart or a failed refresh from repeating the last message.
+    not_from:
+      - unavailable
+    not_to:
+      - unavailable
+      - unknown
+conditions:
+  - condition: template
+    value_template: "{{ '/uzivatel/profil' in (trigger.to_state.attributes.link or '') }}"
+actions:
+  - action: notify.notify
+    data:
+      title: "{{ trigger.to_state.attributes.title or 'Rohlík' }}"
+      message: "{{ trigger.to_state.attributes.text or '' }}"

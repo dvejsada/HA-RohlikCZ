@@ -180,6 +180,15 @@ The same **Configure** dialog also holds the delivery-time settings:
 > [!NOTE]
 > The **Courier** entity is **disabled by default**: it records a third party's location in your Home Assistant history. Enable it under **Settings → Devices & Services → Rohlík.cz → entities**, and consider excluding it from the [recorder](https://www.home-assistant.io/integrations/recorder/) if you don't need its history. The position moves only as often as the integration refreshes, about once a minute while the courier is close with **Auto-refresh delivery time** on, so it moves in steps rather than smoothly as in the shop's app. A position is shown for at most **5 minutes** after the shop recorded it (or after it was fetched), and never when the shop marks it as outdated; after that both entities are unknown until a newer position arrives (the age is measured with your Home Assistant clock, so keep it in sync). Without auto-refresh the regular 10-minute refresh is too slow, so the position is unknown most of the time. Zone states such as `home` come from your Home Assistant zones: `home` means "at your door" only if your delivery address is your Home Assistant home location. Courier position comes from the unofficial tracking endpoint and is **experimental**.
 
+### 🔔 Shop Notifications (opt-in)
+
+| Entity | Description |
+|--------|-------------|
+| **Shop Notification** | An `event` entity that fires once for each new message from the shop (the bell icon in the app), such as credits for returned packaging. The attributes hold its `id`, `title`, `text`, `link` and `date`. Messages you already have when you enable it are not reported |
+
+> [!NOTE]
+> The **Shop Notification** entity is **disabled by default**: it needs an extra request, and many messages are advertising. Enable it under **Settings → Devices & Services → Rohlík.cz → entities**. New messages are checked once an hour. The shop does not mark advertising. In the messages seen so far, those about the account link to your profile, so the example [`automations/shop_notification.yaml`](automations/shop_notification.yaml) forwards only these.
+
 ### 📅 Calendar
 
 **Orders Calendar** — Shows all upcoming and recent delivery windows as calendar events (entity ID typically ending in `_orders_calendar`, for example `calendar.rohlikcz_orders_calendar`; your actual ID may vary).
@@ -250,7 +259,7 @@ Each sensor's attributes contain the top N items (configurable, default 10) sort
 
 ## 🔄 Data Updates
 
-Data is refreshed from Rohlík.cz **every 10 minutes** automatically. The update covers account details, premium status, delivery slots, shopping cart, and order history. Favourites are refreshed once an hour while the **Favourites** sensor is enabled.
+Data is refreshed from Rohlík.cz **every 10 minutes** automatically. The update covers account details, premium status, delivery slots, shopping cart, and order history. Favourites and shop notifications are refreshed once an hour while the **Favourites** sensor or the **Shop Notification** entity is enabled.
 
 **Upgrade note:** the shopping cart to-do list now uses its translated name ("… Shopping Cart", "… Warenkorb"); the entity ID does not change.
 

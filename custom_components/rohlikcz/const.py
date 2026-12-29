@@ -48,6 +48,7 @@ ICON_ORDER = "mdi:package-variant-closed"
 ICON_TIMESLOT = "mdi:calendar-clock"
 ICON_DELIVERY = "mdi:truck-delivery"
 ICON_BAGS = "mdi:shopping"
+ICON_NOTIFICATION = "mdi:bell-outline"
 ICON_CART = "mdi:cart"
 ICON_ACCOUNT = "mdi:account"
 ICON_EMAIL = "mdi:email"
@@ -101,6 +102,10 @@ SERVICE_ENRICH_ORDERS = "enrich_orders"
 SERVICE_REFRESH_SLOTS = "refresh_slots"
 SERVICE_UPDATE_DELIVERY_TIMES = "update_delivery_times"
 SERVICE_DECLARE_RETURNED_BAGS = "declare_returned_bags"
+
+# The only event type of the Shop Notification entity: the shop does not label
+# its messages, so telling advertising apart is left to automations.
+EVENT_TYPE_RECEIVED: Final = "received"
 
 """ Analytics options """
 CONF_ANALYTICS = "analytics"
