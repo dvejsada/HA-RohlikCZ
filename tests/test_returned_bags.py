@@ -1,7 +1,6 @@
 """Tests for the declare_returned_bags action and its example automation."""
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -111,6 +110,19 @@ async def test_no_order(hass: HomeAssistant, api, orders, error, text) -> None:
     declare.assert_not_awaited()
 
 
+async def test_ended_session_is_not_no_order(hass: HomeAssistant, api) -> None:
+    """The order lookup has the session checked first: it would show no orders."""
+    upcoming, _ = api
+    entry = await _setup(hass)
+
+    await _declare(hass, entry, quantity=7)
+
+    upcoming.assert_awaited_once()
+    # Short enough to notice an ended session, long enough for the report to
+    # reuse the check (the library allows 10 seconds for a change).
+    assert 0 < upcoming.await_args.kwargs["session_max_age"] <= 10
+
+
 async def test_other_shop_needs_the_type(hass: HomeAssistant, api) -> None:
     """The bag type of the other shops is unknown, so it is never guessed."""
     _, declare = api
@@ -163,6 +175,28 @@ def test_fields_match_the_schema() -> None:
     assert set(fields) == {"config_entry_id", "quantity", "order_id", "bag_type_id"}
 
 
+EVENT = "mobile_app_notification_action"
+ORDER_SENSOR = "binary_sensor.rohlik_cz_next_order_made"
+
+
+async def _setup_automation(hass: HomeAssistant, entry: MockConfigEntry) -> list:
+    """Load the example automation; returns the notifications it sends."""
+    notified = async_mock_service(hass, "notify", "mobile_app_your_phone")
+    hass.states.async_set(ORDER_SENSOR, "off")
+    hass.states.async_set("sensor.rohlik_cz_bags_amount", "7")
+    text = (ROOT / "automations/declare_returned_bags.yaml").read_text(encoding="utf-8")
+    config = parse_yaml(text.replace("XXXXXXXXXXXXXXXX", entry.entry_id))
+    assert await async_setup_component(hass, "automation", {"automation": config})
+    await hass.async_block_till_done()
+    return notified
+
+
+async def _place_order(hass: HomeAssistant) -> None:
+    hass.states.async_set(ORDER_SENSOR, "off")
+    hass.states.async_set(ORDER_SENSOR, "on")
+    await hass.async_block_till_done()
+
+
 @pytest.mark.parametrize(
     ("reply", "refused", "sent", "title"),
     [
@@ -179,28 +213,16 @@ async def test_example_automation(hass: HomeAssistant, api, reply, refused, sent
     entry = await _setup(hass)
     if refused:
         declare.side_effect = APIRequestFailedError("no")
-    notified = async_mock_service(hass, "notify", "mobile_app_your_phone")
-    sensor = "binary_sensor.rohlik_cz_next_order_made"
-    hass.states.async_set(sensor, "off")
-    hass.states.async_set("sensor.rohlik_cz_bags_amount", "7")
-    text = (ROOT / "automations/declare_returned_bags.yaml").read_text(encoding="utf-8")
-    config = parse_yaml(text.replace("XXXXXXXXXXXXXXXX", entry.entry_id))
-    assert await async_setup_component(hass, "automation", {"automation": config})
-    await hass.async_block_till_done()
+    notified = await _setup_automation(hass, entry)
 
-    hass.states.async_set(sensor, "on")
-    # Not async_block_till_done: the automation is waiting for the reply.
-    async with asyncio.timeout(5):
-        while not notified:
-            await asyncio.sleep(0.01)
-    await asyncio.sleep(0.05)
+    await _place_order(hass)
+    assert len(notified) == 1
     assert "You have 7." in notified[0].data["message"]
     declare.assert_not_awaited()
 
     action = notified[0].data["data"]["actions"][0]["action"]
-    event = "mobile_app_notification_action"
-    hass.bus.async_fire(event, {"action": "ROHLIK_BAGS_old", "reply_text": "99"})
-    hass.bus.async_fire(event, {"action": action, "reply_text": reply})
+    hass.bus.async_fire(EVENT, {"action": "SOMETHING_ELSE", "reply_text": "99"})
+    hass.bus.async_fire(EVENT, {"action": action, "reply_text": reply})
     await hass.async_block_till_done()
 
     if sent is None:
@@ -209,3 +231,28 @@ async def test_example_automation(hass: HomeAssistant, api, reply, refused, sent
         declare.assert_awaited_once_with(11, {85: sent})
     assert len(notified) == 2
     assert notified[1].data["title"] == title
+
+
+async def test_example_asks_again_when_ignored(hass: HomeAssistant, api) -> None:
+    """A question nobody answered does not block the next order's."""
+    entry = await _setup(hass)
+    notified = await _setup_automation(hass, entry)
+
+    await _place_order(hass)
+    await _place_order(hass)
+
+    assert len(notified) == 2
+    api[1].assert_not_awaited()
+
+
+async def test_example_accepts_a_reply_after_a_restart(hass: HomeAssistant, api) -> None:
+    """A late reply needs no run that is still waiting for it."""
+    entry = await _setup(hass)
+    notified = await _setup_automation(hass, entry)
+
+    # Nothing asked since Home Assistant started: the question came before.
+    hass.bus.async_fire(EVENT, {"action": "ROHLIK_BAGS", "reply_text": "4"})
+    await hass.async_block_till_done()
+
+    api[1].assert_awaited_once_with(11, {85: 4})
+    assert [call.data["title"] for call in notified] == [CONFIRMATION.title]

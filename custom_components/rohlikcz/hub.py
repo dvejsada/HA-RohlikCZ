@@ -48,6 +48,10 @@ SIGN_IN_ERRORS = (InvalidCredentialsError, LoginBlockedError)
 #: so it is refreshed far less often than the rest of the data.
 FAVOURITES_INTERVAL = timedelta(hours=1)
 
+#: How old the last check of the browser session may be, in seconds, before an
+#: empty list of upcoming orders is trusted.
+ORDER_SESSION_MAX_AGE = 5
+
 #: Longest a cart action waits for the cart re-read after its change is done.
 CART_REFRESH_TIMEOUT = 10
 
@@ -1635,7 +1639,11 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         try:
             if order_id is None:
                 # Asked now: the last refresh may still list a delivered order.
-                orders = await self._client.orders.get_upcoming()
+                # With a fresh session check too, because the shop shows an
+                # ended session no orders. The report below reuses that check.
+                orders = await self._client.orders.get_upcoming(
+                    session_max_age=ORDER_SESSION_MAX_AGE
+                )
                 if orders is None:
                     raise HomeAssistantError(f"{action}: the upcoming orders could not be read")
                 if not orders:
