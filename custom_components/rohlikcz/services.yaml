@@ -243,3 +243,46 @@ enrich_orders:
       selector:
         config_entry:
           integration: rohlikcz
+
+declare_returned_bags:
+  name: Declare returned bags
+  description: >-
+    Tell the shop how many reusable bags you will hand to the courier with an
+    upcoming order
+  fields:
+    config_entry_id:
+      name: Account
+      description: The Rohlik account to use
+      required: true
+      selector:
+        config_entry:
+          integration: rohlikcz
+    quantity:
+      name: Number of bags
+      description: How many bags you will return
+      required: true
+      example: 7
+      selector:
+        number:
+          min: 0
+          mode: box
+    order_id:
+      name: Order ID
+      description: The upcoming order to return them with. Leave empty for the next one.
+      required: false
+      example: 1234567890
+      selector:
+        number:
+          min: 1
+          mode: box
+    bag_type_id:
+      name: Bag type ID
+      description: >-
+        The shop's ID of the bag type. Not needed for Rohlík.cz; required for
+        the other shops, whose IDs are not known yet.
+      required: false
+      example: 85
+      selector:
+        number:
+          min: 1
+          mode: box

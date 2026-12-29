@@ -31,6 +31,11 @@ def get_site(key: str | None) -> Site:
     """
     return SITES.get(key or DEFAULT_SITE, SITES[DEFAULT_SITE])
 
+
+# ID of the shop's reusable bags when telling it how many will be returned, per
+# site. Only Rohlík.cz's has been observed; the action takes others as a field.
+BAG_TYPE_IDS: Final[dict[str, int]] = {"cz": 85}
+
 """Icons"""
 ICON_PARENTCLUB = "mdi:human-male-female-child"
 ICON_CREDIT = "mdi:cash-multiple"
@@ -78,6 +83,8 @@ ATTR_PRODUCT_NAME = "product_name"
 ATTR_SHOPPING_LIST_ID = "shopping_list_id"
 ATTR_LIMIT = "limit"
 ATTR_FAVOURITE_ONLY = "favourite"
+ATTR_ORDER_ID = "order_id"
+ATTR_BAG_TYPE_ID = "bag_type_id"
 
 """ Service names """
 SERVICE_ADD_TO_CART = "add_to_cart"
@@ -93,6 +100,7 @@ SERVICE_FETCH_ORDER_HISTORY = "fetch_order_history"
 SERVICE_ENRICH_ORDERS = "enrich_orders"
 SERVICE_REFRESH_SLOTS = "refresh_slots"
 SERVICE_UPDATE_DELIVERY_TIMES = "update_delivery_times"
+SERVICE_DECLARE_RETURNED_BAGS = "declare_returned_bags"
 
 """ Analytics options """
 CONF_ANALYTICS = "analytics"

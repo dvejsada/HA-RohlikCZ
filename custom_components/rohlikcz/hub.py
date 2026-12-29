@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
-from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
 from homeassistant.helpers.entity import DeviceInfo
@@ -33,7 +33,7 @@ from rohlik_api import (
 )
 
 from .const import (
-    DOMAIN, get_site,
+    BAG_TYPE_IDS, DOMAIN, get_site,
     DEFAULT_AUTO_REFRESH_ETA, DEFAULT_ETA_REFRESH_INTERVAL, DEFAULT_LAST_MILE_LEAD,
 )
 from .eta import MAX_OVERDUE, DeliveryEtaTracker, eta_storage_key, soonest_upcoming
@@ -1615,6 +1615,45 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
                 f"Could not confirm that product {product_id} was added to the cart"
             )
         return {"added_products": added}
+
+    async def declare_returned_bags(
+        self, quantity: int, order_id: int | None = None, bag_type_id: int | None = None
+    ) -> dict[str, Any]:
+        """Tell the shop how many reusable bags the courier will get back.
+
+        Uses the soonest upcoming order unless ``order_id`` is given. Raises
+        HomeAssistantError when the shop does not confirm it.
+        """
+        self._raise_if_closed()
+        if bag_type_id is None:
+            bag_type_id = BAG_TYPE_IDS.get(self._site.code)
+        if bag_type_id is None:
+            raise ServiceValidationError(
+                f"The bag type of {self._site.name} is not known, so set bag_type_id"
+            )
+        action = "Could not report the bags to return"
+        try:
+            if order_id is None:
+                # Asked now: the last refresh may still list a delivered order.
+                orders = await self._client.orders.get_upcoming()
+                if orders is None:
+                    raise HomeAssistantError(f"{action}: the upcoming orders could not be read")
+                if not orders:
+                    raise ServiceValidationError("There is no upcoming order to return bags with")
+                order_id = orders[0].id
+            result = await self._client.orders.declare_returnables(
+                order_id, {bag_type_id: quantity}
+            )
+        except RohlikAPIError as err:
+            raise self._cart_error(action, err) from err
+        return {
+            "order_id": order_id,
+            "quantity": quantity,
+            "title": result.title,
+            "message": result.description,
+            "total_refund": result.total_refund,
+            "currency": result.currency,
+        }
 
     async def search_product(self, product_name: str, limit: int = 10, favourite: bool = False):
         """Search for a product by name. Returns a SearchResults model (or None)."""

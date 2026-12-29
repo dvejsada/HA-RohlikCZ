@@ -7,6 +7,7 @@
     "search_and_add_to_cart": {"service": "mdi:cart-arrow-right"},
     "update_delivery_times": {"service": "mdi:truck-fast-outline"},
     "get_favourites": {"service": "mdi:heart-outline"},
-    "get_delivery_slots": {"service": "mdi:calendar-clock"}
+    "get_delivery_slots": {"service": "mdi:calendar-clock"},
+    "declare_returned_bags": {"service": "mdi:shopping"}
   }
 }

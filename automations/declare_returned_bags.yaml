@@ -1,0 +1,63 @@
+alias: Ask how many Rohlik bags to return
+description: >-
+  When you place an order, your phone asks how many reusable bags you will hand
+  to the courier. Reply with a number and it is sent to Rohlík. No reply, no
+  report. Replace XXXXXXXXXXXXXXXX, the notify actions and both rohlik_cz
+  entities with your own. The not_from filter keeps a restart or a failed
+  refresh from asking again.
+mode: single
+max_exceeded: silent
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.rohlik_cz_next_order_made
+    to: "on"
+    not_from:
+      - unavailable
+      - unknown
+actions:
+  - variables:
+      # Unique per run, so an old notification cannot answer a new question.
+      reply_action: "ROHLIK_BAGS_{{ context.id }}"
+  - action: notify.mobile_app_your_phone
+    data:
+      title: Rohlík
+      message: >-
+        How many bags are you returning? You have
+        {{ states('sensor.rohlik_cz_bags_amount') }}.
+      data:
+        tag: rohlik-bags
+        actions:
+          - action: "{{ reply_action }}"
+            title: Enter number
+            behavior: textInput
+            textInputButtonTitle: Send
+            textInputPlaceholder: "0"
+  - wait_for_trigger:
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: "{{ reply_action }}"
+    timeout:
+      hours: 12
+    continue_on_timeout: false
+  - variables:
+      bags: "{{ wait.trigger.event.data.reply_text | default('') | trim | int(-1) }}"
+  - if:
+      - condition: template
+        value_template: "{{ bags >= 0 }}"
+    then:
+      - action: rohlikcz.declare_returned_bags
+        data:
+          config_entry_id: XXXXXXXXXXXXXXXX # Replace with your Rohlik.cz config entry ID
+          quantity: "{{ bags }}"
+        response_variable: result
+        # On an error, the message below says that the report is not confirmed.
+        continue_on_error: true
+  - action: notify.mobile_app_your_phone
+    data:
+      title: "{{ (result | default({})).title | default('Bags not confirmed', true) }}"
+      message: >-
+        {{ (result | default({})).message
+           | default('Rohlík did not confirm the number of bags. Check it in the app.', true) }}
+      data:
+        tag: rohlik-bags

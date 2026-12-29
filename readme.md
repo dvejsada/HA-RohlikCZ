@@ -227,6 +227,7 @@ Each sensor's attributes contain the top N items (configurable, default 10) sort
 | **`rohlikcz.get_product`** | Name, price, stock and picture of one product by its ID |
 | **`rohlikcz.get_favourites`** | Fetch your favourite products now (also refreshes the **Favourites** sensor if it is enabled) |
 | **`rohlikcz.get_delivery_slots`** | Every delivery window from the last refresh; `only_available: true` leaves out booked-out windows |
+| **`rohlikcz.declare_returned_bags`** | Tell Rohlík how many reusable bags you will hand to the courier with your next order (or the one in `order_id`); returns the shop's confirmation |
 | **`rohlikcz.update_data`** | Force an immediate full data refresh from Rohlík.cz |
 | **`rohlikcz.refresh_slots`** | Cheaply refresh only the delivery-slot data with a single request — light enough to poll every few seconds to catch express availability |
 | **`rohlikcz.update_delivery_times`** | Cheaply refresh only the delivery tracking (and the delivery-time announcement when tracking has no estimate) — light enough to poll every minute to track the shifting delivery ETA |
@@ -238,6 +239,9 @@ Each sensor's attributes contain the top N items (configurable, default 10) sort
 
 > [!TIP]
 > Want a notification the moment express delivery opens up? See [`automations/refresh_slots.yaml`](automations/refresh_slots.yaml) for an example that polls `refresh_slots` every 15 seconds while armed and notifies you when the **Express Available** sensor turns on.
+
+> [!TIP]
+> Want your phone to ask how many bags you are returning? See [`automations/declare_returned_bags.yaml`](automations/declare_returned_bags.yaml): it asks after each order and sends your reply to Rohlík with `declare_returned_bags`. The integration never reports bags by itself. For shops other than Rohlík.cz, the action needs a `bag_type_id`, because their bag IDs are not known yet ([tell us](https://github.com/dvejsada/HA-RohlikCZ/issues) if you find yours).
 
 > [!TIP]
 > The delivery ETA shifts a lot right before the courier arrives. With **Auto-refresh delivery time** on (the default), the integration keeps the delivery-time sensors up to date by itself. If you turn it off, [`automations/update_delivery_times.yaml`](automations/update_delivery_times.yaml) is an example that polls `update_delivery_times` yourself instead.
