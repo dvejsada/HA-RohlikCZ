@@ -13,7 +13,7 @@ from .const import DOMAIN, ATTR_CONFIG_ENTRY_ID, ATTR_PRODUCT_ID, ATTR_QUANTITY,
     ATTR_SHOPPING_LIST_ID, ATTR_LIMIT, ATTR_FAVOURITE_ONLY, SERVICE_ADD_TO_CART, SERVICE_SEARCH_PRODUCT, SERVICE_GET_SHOPPING_LIST, \
     SERVICE_GET_CART_CONTENT, SERVICE_SEARCH_AND_ADD_PRODUCT, SERVICE_UPDATE_DATA, SERVICE_FETCH_ORDER_HISTORY, SERVICE_ENRICH_ORDERS, \
     SERVICE_REFRESH_SLOTS, SERVICE_UPDATE_DELIVERY_TIMES, SERVICE_GET_PRODUCT, SERVICE_GET_FAVOURITES, \
-    SERVICE_GET_DELIVERY_SLOTS
+    SERVICE_GET_DELIVERY_SLOTS, SERVICE_DECLARE_RETURNED_BAGS, ATTR_ORDER_ID, ATTR_BAG_TYPE_ID
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -149,6 +149,15 @@ def register_services(hass: HomeAssistant) -> None:
         except Exception as err:
             _LOGGER.error(f"Failed to get cart content: {err}")
             raise HomeAssistantError(f"Failed to get cart content: {err}")
+
+    async def async_declare_returned_bags_service(call: ServiceCall) -> dict[str, Any]:
+        """Tell the shop how many reusable bags will be returned with an order."""
+        account = _get_account(hass, call.data[ATTR_CONFIG_ENTRY_ID])
+        return await account.declare_returned_bags(
+            call.data[ATTR_QUANTITY],
+            order_id=call.data.get(ATTR_ORDER_ID),
+            bag_type_id=call.data.get(ATTR_BAG_TYPE_ID),
+        )
 
     async def async_update_data(call: ServiceCall) -> None:
         """Updates integration data."""
@@ -295,6 +304,19 @@ def register_services(hass: HomeAssistant) -> None:
             vol.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
         }),
         supports_response=True
+    )
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_DECLARE_RETURNED_BAGS,
+        async_declare_returned_bags_service,
+        schema=vol.Schema({
+            vol.Required(ATTR_CONFIG_ENTRY_ID): cv.string,
+            vol.Required(ATTR_QUANTITY): cv.positive_int,
+            vol.Optional(ATTR_ORDER_ID): cv.positive_int,
+            vol.Optional(ATTR_BAG_TYPE_ID): cv.positive_int,
+        }),
+        supports_response=SupportsResponse.OPTIONAL
     )
 
     hass.services.async_register(
