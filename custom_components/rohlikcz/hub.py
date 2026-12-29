@@ -37,6 +37,7 @@ from .const import (
     DEFAULT_AUTO_REFRESH_ETA, DEFAULT_ETA_REFRESH_INTERVAL, DEFAULT_LAST_MILE_LEAD,
 )
 from .eta import MAX_OVERDUE, DeliveryEtaTracker, eta_storage_key, soonest_upcoming
+from .notifications import NotificationTracker, notifications_storage_key
 from .utils import get_earliest_order
 
 #: How often the integration refreshes data from the Rohlik API.
@@ -47,6 +48,8 @@ SIGN_IN_ERRORS = (InvalidCredentialsError, LoginBlockedError)
 #: The favourites list changes rarely and costs one request per 50 products,
 #: so it is refreshed far less often than the rest of the data.
 FAVOURITES_INTERVAL = timedelta(hours=1)
+#: Likewise the shop's messages: they are rare and none is urgent.
+NOTIFICATIONS_INTERVAL = timedelta(hours=1)
 
 #: How old the last check of the browser session may be, in seconds, before an
 #: empty list of upcoming orders is trusted.
@@ -592,6 +595,11 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         # last fetched; None until the first successful fetch.
         self._favourites: list[dict[str, Any]] | None = None
         self._favourites_fetched: datetime | None = None
+        # The shop's messages not reported yet, and when they were last fetched.
+        self._notifications = NotificationTracker(
+            hass, notifications_storage_key(entry.entry_id) if entry is not None else None
+        )
+        self._notifications_fetched: datetime | None = None
 
     @property
     def analytics_enabled(self) -> bool:
@@ -1046,8 +1054,13 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         # Optional extras; not started once the entry is unloading.
         if not self._closed:
             await self._update_next_order_items(data)
-        if not self._closed and self._favourites_enabled(data):
+        if not self._closed and self._entity_enabled(data, "sensor", "favourites"):
             await self._update_favourites()
+        if not self._closed:
+            if self._entity_enabled(data, "event", "shop_notification"):
+                await self._update_notifications()
+            else:
+                self._notifications.reset()
 
         # Initialize order store on first update (only if analytics enabled)
         if self._analytics and not self._order_store and data.get("login"):
@@ -1145,15 +1158,15 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         """When the favourites were last fetched successfully."""
         return self._favourites_fetched
 
-    def _favourites_enabled(self, data: dict) -> bool:
-        """Whether the (disabled by default) favourites sensor is enabled.
+    def _entity_enabled(self, data: dict, platform: str, key: str) -> bool:
+        """Whether an entity that costs extra requests (disabled by default) is enabled.
 
         Takes the freshly fetched ``data``: ``self.data`` is still empty on the
         first refresh.
         """
         user_id = (((data.get("login") or {}).get("data") or {}).get("user") or {}).get("id")
         registry = er.async_get(self.hass)
-        entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{user_id}_favourites")
+        entity_id = registry.async_get_entity_id(platform, DOMAIN, f"{user_id}_{key}")
         entry = registry.async_get(entity_id) if entity_id else None
         return entry is not None and entry.disabled_by is None
 
@@ -1199,6 +1212,32 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         if await self._update_favourites(force=True):
             self.async_update_listeners()
         return self._favourites
+
+    @property
+    def notifications(self) -> NotificationTracker:
+        """The shop's new messages, for the Shop Notification entity."""
+        return self._notifications
+
+    async def _update_notifications(self) -> None:
+        """Fetch the shop's latest messages when due (hourly).
+
+        Optional extra: a failure never fails the regular refresh, and is
+        retried at the next one.
+        """
+        now = dt_util.utcnow()
+        if (
+            self._notifications_fetched is not None
+            and now - self._notifications_fetched < NOTIFICATIONS_INTERVAL
+        ):
+            return
+        try:
+            notifications = await self._client.account.get_notifications()
+        except Exception as err:  # noqa: BLE001 - optional extra, must never fail the refresh
+            _LOGGER.warning("Failed to fetch the shop's messages: %s", err)
+            return
+        if notifications is not None:
+            self._notifications.update(notifications)
+            self._notifications_fetched = now
 
     @property
     def delivery_slots(self) -> list[dict[str, Any]]:
@@ -1530,6 +1569,7 @@ class RohlikAccount(DataUpdateCoordinator[dict]):
         self._eta_stale_unsub = self._eta_poll_unsub = None
         self._eta_poll_due = None
         await self._eta.async_close()
+        await self._notifications.async_close()
         # Logs out (best-effort; a browser session is left logged in, so it
         # survives a reload) and leaves the injected session alone. The
         # session came from async_create_clientsession during entry setup, so

@@ -34,7 +34,7 @@ def no_real_tracking_requests():
 
 @pytest.fixture(autouse=True)
 def no_order_item_requests():
-    """Stub the upcoming-order items and the favourites so no test reaches the network.
+    """Stub the optional extra requests (order items, favourites, messages) so no test reaches the network.
 
     Tests that check them patch them themselves.
     """
@@ -47,6 +47,10 @@ def no_order_item_requests():
         ),
         patch(
             "rohlik_api.services.products.ProductService.get_favourites",
+            new=AsyncMock(return_value=[]),
+        ),
+        patch(
+            "rohlik_api.services.account.AccountService.get_notifications",
             new=AsyncMock(return_value=[]),
         ),
     ):

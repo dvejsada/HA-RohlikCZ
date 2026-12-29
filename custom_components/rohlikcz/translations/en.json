@@ -399,6 +399,33 @@
           }
         }
       }
+    },
+    "event": {
+      "shop_notification": {
+        "name": "Shop Notification",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "received": "Received"
+            }
+          },
+          "id": {
+            "name": "ID"
+          },
+          "title": {
+            "name": "Title"
+          },
+          "text": {
+            "name": "Text"
+          },
+          "link": {
+            "name": "Link"
+          },
+          "date": {
+            "name": "Date"
+          }
+        }
+      }
     }
   }
 }

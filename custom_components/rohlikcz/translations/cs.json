@@ -399,6 +399,33 @@
           }
         }
       }
+    },
+    "event": {
+      "shop_notification": {
+        "name": "Zpráva od obchodu",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "received": "Přijato"
+            }
+          },
+          "id": {
+            "name": "ID"
+          },
+          "title": {
+            "name": "Nadpis"
+          },
+          "text": {
+            "name": "Text"
+          },
+          "link": {
+            "name": "Odkaz"
+          },
+          "date": {
+            "name": "Datum"
+          }
+        }
+      }
     }
   }
 }
