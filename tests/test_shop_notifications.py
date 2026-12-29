@@ -10,8 +10,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
-from homeassistant.core import HomeAssistant
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util.yaml import parse_yaml
@@ -205,6 +205,15 @@ async def test_empty_list_does_not_forget(hass: HomeAssistant, shop) -> None:
     assert _fired(hass, changes) == []
 
 
+async def test_first_message_of_an_empty_account_fires(hass: HomeAssistant, shop) -> None:
+    shop.messages.return_value = []
+    entry = await _setup(hass)
+    changes = async_capture_events(hass, "state_changed")
+    shop.messages.return_value = [message(7)]
+    await _refresh(hass, shop, entry)
+    assert _fired(hass, changes) == [7]
+
+
 async def test_enabling_again_does_not_report_old_messages(hass: HomeAssistant, shop) -> None:
     entry = await _setup(hass)
     registry = er.async_get(hass)
@@ -227,14 +236,48 @@ async def test_removing_the_entry_deletes_the_stored_state(
     assert notifications_storage_key(entry.entry_id) not in hass_storage
 
 
-async def test_example_automation(hass: HomeAssistant, shop) -> None:
-    """The example forwards account messages only, each once."""
-    entry = await _setup(hass)
+async def _setup_automation(hass: HomeAssistant) -> list:
+    """Load the example automation; returns the notifications it sends."""
     notified = async_mock_service(hass, "notify", "notify")
     text = (ROOT / "automations/shop_notification.yaml").read_text(encoding="utf-8")
     config = parse_yaml(text.replace("event.rohlik_cz_shop_notification", _entity_id(hass)))
     assert await async_setup_component(hass, "automation", {"automation": config})
     await hass.async_block_till_done()
+    return notified
+
+
+async def test_message_during_downtime_reaches_the_automation(
+    hass: HomeAssistant, shop, hass_storage
+) -> None:
+    """Automations listen only once Home Assistant has started; events wait for that."""
+    entry = await _setup(hass)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Home Assistant starts again, with two messages waiting. Loading takes
+    # longer than the pause between messages, and a refresh runs meanwhile.
+    hass.set_state(CoreState.not_running)
+    shop.messages.return_value = [message(4), message(3), message(2)]
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    notified = await _setup_automation(hass)
+    await _refresh(hass, shop, entry)
+    hass.set_state(CoreState.starting)
+    await _refresh(hass, shop, entry)
+    assert hass_storage[notifications_storage_key(entry.entry_id)]["data"] == {"last_id": 2}
+
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    assert notified == []
+    shop.clock.tick(timedelta(seconds=10))
+    await _let_events_fire(hass, shop)
+    assert [call.data["title"] for call in notified] == ["Title 3", "Title 4"]
+
+
+async def test_example_automation(hass: HomeAssistant, shop) -> None:
+    """The example forwards account messages only, each once."""
+    entry = await _setup(hass)
+    notified = await _setup_automation(hass)
 
     shop.messages.return_value = [
         message(6), message(5, "https://www.rohlik.cz/tema/party"), message(4, None), message(3),

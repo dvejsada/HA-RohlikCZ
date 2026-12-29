@@ -47,8 +47,9 @@ class NotificationTracker:
         starting point.
         """
         if self._last_id is None:
-            if notifications:
-                self._set_last_id(max(n.id for n in notifications))
+            # 0 without messages, so the very first one counts as new. The shop
+            # answers 401 without a login, so an empty list is really empty.
+            self._set_last_id(max((n.id for n in notifications), default=0))
             return
         last_id = self._last_id
         new = {n.id: n for n in notifications if n.id > last_id}
